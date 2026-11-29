@@ -89,8 +89,23 @@ fun SettingsScreen(
             ToggleRow("Spoken replies", "The assistant talks back and asks you questions", settings.speakReplies, palette) { settings.setSpeakReplies(it) }
             Divider(palette)
             // One switch for both old options: they did the same job.
-            ToggleRow("Keep listening", "The mic reopens after each answer or task, so you can just reply. Say ok, thanks or stop to close", settings.followUp || settings.stayOpen, palette) {
-                settings.setFollowUp(it); settings.setStayOpen(it)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
+                Text("Keep listening", color = palette.fg, fontSize = 15.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when (settings.listenMode) {
+                        "always" -> "The mic reopens after every answer or task. Say ok, thanks or stop to close."
+                        "off" -> "The mic only opens when you start it."
+                        else -> "The assistant decides each time whether you are likely to reply, and learns from what you do. Say ok, thanks or stop to close."
+                    },
+                    color = palette.muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("auto" to "AUTO", "always" to "ALWAYS", "off" to "OFF").forEach { (k, label) ->
+                        Chip(label, settings.listenMode == k, palette) { settings.setListenMode(k) }
+                    }
+                }
             }
             Divider(palette)
             ToggleRow("Use haptics", "Short taps for key moments only", settings.haptics, palette) { settings.setHaptics(it) }

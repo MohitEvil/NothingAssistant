@@ -197,6 +197,15 @@ class Settings(context: Context) {
     var stayOpen by mutableStateOf(sp.getBoolean("stay_open", true))
         private set
 
+    /** Keep listening: "auto" (the assistant decides each time, and learns from whether you reply), "always", or "off". */
+    var listenMode by mutableStateOf(sp.getString("listen_mode", null) ?: if (sp.getBoolean("follow_up", true) || sp.getBoolean("stay_open", true)) "auto" else "off")
+        private set
+    @JvmName("applyListenMode")
+    fun setListenMode(v: String) {
+        listenMode = v; sp.edit().putString("listen_mode", v).apply()
+        setFollowUp(v != "off"); setStayOpen(v != "off")
+    }
+
     /** Package names of the apps used for "play a song" / "play a video" when no app is named. Empty = none chosen. */
     /** "auto" uses Shizuku or root when available, "off" never does, "shizuku" / "root" force one. */
     var privMode by mutableStateOf(sp.getString("priv_mode", "auto") ?: "auto")

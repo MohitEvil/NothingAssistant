@@ -304,3 +304,11 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - **Quicker end of speech**: short commands are sent to Whisper after 0.65 s of silence (0.85 s for longer sentences); Google's recogniser is asked to finish after 1.0 s instead of 1.3 s.
 - **AI connection pre-warm**: when the mic opens, the app already connects to the AI provider (no AI usage), so the first request does not wait for the secure handshake.
 - **Shorter idle waits** before follow-up listening and before the action starts while a spoken status begins.
+
+## Round 21 — Modes access, Auto keep-listening
+- **Modes access**: the assistant now shows up under Modes access (Do Not Disturb access) in system settings; it was missing because the permission was not declared. The Access page row is renamed to match, "modes access" is understood as a setting name, and Grant everything (root/Shizuku) turns it on too.
+- **Keep listening: AUTO / ALWAYS / OFF** (Settings → Voice and replies). Auto is the default and needs no switching on:
+  - it opens the mic after a question, in a conversation that is under way, or after an answer that invites a reply; not after a finished one-shot job or a quick fact;
+  - it stays closed with the screen off or locked, during calls, over music, and after three unanswered windows in a row;
+  - **it learns**: it keeps score of whether you actually answer each kind of window (question, conversation, finished task, plain answer) and each time of day. Kinds you keep ignoring stop opening, with an occasional retry in case habits change; questions always get a window.
+  - Always reopens after every answer or task (still not with the screen off or locked, or in a call). Off opens the mic only when you start it. Anyone who had Keep listening off before stays on Off.

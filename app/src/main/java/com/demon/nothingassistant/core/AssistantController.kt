@@ -414,6 +414,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
             return
         }
         mode = m
+        if (m == Mode.FOLLOWUP) curKind = nextKind
         retried = false
         engineRetries = 0
         speech.swapLanguage = false
@@ -467,6 +468,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     private fun heard(text: String) {
         autoSilence = 0
+        if (mode == Mode.FOLLOWUP) learnWindow(true)
         haptics.veryLightTap()
         process(text)
     }
@@ -1055,13 +1057,48 @@ class AssistantController(private val context: Context, val settings: Settings) 
     /** Windows opened by the assistant itself that nobody answered, lately. A few in a row means the user is done, so it stops opening them. */
     private var autoSilence = 0
     private var autoSilenceAt = 0L
-    private fun noteSilentWindow() { autoSilence++; autoSilenceAt = SystemClock.uptimeMillis() }
+    private fun noteSilentWindow() { autoSilence++; autoSilenceAt = SystemClock.uptimeMillis(); learnWindow(false) }
+
+    // ---- Auto listening learns from what the user does ----
+    private val listenPrefs by lazy { context.getSharedPreferences("listen_learn", Context.MODE_PRIVATE) }
+    /** What kind of window is about to open: "q" (a question was asked), "chat" (a conversation is going), "task" (a job just finished), "reply" (an answer that may invite more). */
+    private var nextKind = "reply"
+    private var curKind = "reply"
+    private var probe = 0
+
+    private fun timeSlot(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) { in 5..11 -> "m"; in 12..17 -> "a"; in 18..22 -> "e"; else -> "n" }
+
+    /** Remember whether the user answered the window the assistant opened by itself, for this kind of window and time of day. */
+    private fun learnWindow(answered: Boolean) {
+        runCatching {
+            val e = listenPrefs.edit()
+            for (key in listOf("k_$curKind", "t_${timeSlot()}")) {
+                var h = listenPrefs.getInt("${key}_h", 0); var m = listenPrefs.getInt("${key}_m", 0)
+                if (answered) h++ else m++
+                if (h + m > 30) { h /= 2; m /= 2 } // old habits fade
+                e.putInt("${key}_h", h).putInt("${key}_m", m)
+            }
+            e.apply()
+        }
+    }
+
+    /** Should an auto window open for this kind, given how often the user has replied to such windows? Questions are always allowed; others need a reply rate of about one in four. */
+    private fun learnedAllows(kind: String): Boolean {
+        if (kind == "q") return true
+        return runCatching {
+            fun rate(key: String): Pair<Int, Float> { val h = listenPrefs.getInt("${key}_h", 0); val m = listenPrefs.getInt("${key}_m", 0); return (h + m) to (if (h + m == 0) 1f else h.toFloat() / (h + m)) }
+            val (n1, r1) = rate("k_$kind"); val (n2, r2) = rate("t_${timeSlot()}")
+            val bad = (n1 >= 4 && r1 < 0.25f) || (n2 >= 6 && r2 < 0.18f)
+            if (!bad) true else { probe++; probe % 6 == 0 } // now and then try again, in case habits changed
+        }.getOrDefault(true)
+    }
 
     /** Is it a sensible moment to open the mic by itself? Not with the screen off or locked, during a call, over music (unless a question was asked), or after several unanswered windows. */
     private fun sensibleToOpen(question: Boolean): Boolean {
         if (liveOn.value) return true
+        val always = settings.listenMode == "always"
         if (SystemClock.uptimeMillis() - autoSilenceAt > 10 * 60_000L) autoSilence = 0
-        if (autoSilence >= 3 && !question) return false
+        if (autoSilence >= 3 && !question && !always) return false
         return runCatching {
             val pm = context.getSystemService(android.os.PowerManager::class.java)
             val km = context.getSystemService(android.app.KeyguardManager::class.java)
@@ -1070,7 +1107,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 !pm.isInteractive -> false
                 km.isKeyguardLocked -> false
                 am.mode == android.media.AudioManager.MODE_IN_CALL || am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION || am.mode == android.media.AudioManager.MODE_RINGTONE -> false
-                !question && am.isMusicActive -> false
+                !question && !always && am.isMusicActive -> false
                 else -> true
             }
         }.getOrDefault(true)
@@ -1080,14 +1117,22 @@ class AssistantController(private val context: Context, val settings: Settings) 
         val c = listenCmd
         listenCmd = null
         if (!sensibleToOpen(message.trim().endsWith("?"))) return false
-        if (message.trim().endsWith("?") || Regex("\\b(which one|what should|who did you mean|say confirm|tell me which)\\b", RegexOption.IGNORE_CASE).containsMatchIn(message)) return true
-        return !(c != null && isTerminal(c))
+        if (message.trim().endsWith("?") || Regex("\\b(which one|what should|who did you mean|say confirm|tell me which)\\b", RegexOption.IGNORE_CASE).containsMatchIn(message)) { nextKind = "q"; return true }
+        if (settings.listenMode == "always") { nextKind = "task"; return true }
+        nextKind = if (inSession) "chat" else "task"
+        return !(c != null && isTerminal(c)) && learnedAllows(nextKind)
     }
 
     /** After an answer: keep listening for a question back, a long explanation, or a conversation already under way; not for a quick fact. */
     private fun replyInvitesMore(): Boolean {
         val r = lastReply.trim()
-        if (r.endsWith("?") || r.endsWith("؟")) return true
+        if (r.endsWith("?") || r.endsWith("؟")) { nextKind = "q"; return true }
+        if (settings.listenMode == "always") { nextKind = "reply"; return true }
+        nextKind = if (inSession) "chat" else "reply"
+        return replyInvitesMoreRaw(r) && learnedAllows(nextKind)
+    }
+
+    private fun replyInvitesMoreRaw(r: String): Boolean {
         val closed = Regex("^(?:what(?:'s| is) the (?:time|date|day)|what time|what day|how much is|how many|calculate|convert|what(?:'s| is) \\d|battery|how(?:'s| is) the weather|who (?:is|was|wrote|invented)|when (?:is|was|did)|where (?:is|was)|what(?:'s| is) the capital)", RegexOption.IGNORE_CASE)
         val words = r.split(Regex("\\s+")).size
         if (closed.containsMatchIn(lastQ.trim()) && words <= 30 && !inSession) return false

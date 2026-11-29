@@ -73,7 +73,7 @@ fun AccessScreen(
         AccessItem("Modify system settings", "Brightness, rotation, screen timeout",
             { system.canWriteSettings() },
             { onOpenIntent(android.content.Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS, android.net.Uri.parse("package:$pkg"))) }),
-        AccessItem("Do Not Disturb access", "Do Not Disturb, silent mode, ring volume",
+        AccessItem("Modes access (Do Not Disturb)", "Turn modes and Do Not Disturb on or off, silent mode, ring volume",
             { system.hasDndAccess() },
             { onOpenIntent(android.content.Intent("android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS")) }),
         AccessItem("Device admin (lock only)", "“Lock the phone”. Cannot wipe or change passwords.",

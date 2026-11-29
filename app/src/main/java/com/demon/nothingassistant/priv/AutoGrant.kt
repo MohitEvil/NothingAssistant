@@ -28,6 +28,7 @@ object AutoGrant {
         s.add(Step("perm:WRITE_SECURE_SETTINGS", "pm grant $pkg android.permission.WRITE_SECURE_SETTINGS", "android.permission.WRITE_SECURE_SETTINGS"))
         s.add(Step("idle", "dumpsys deviceidle whitelist +$pkg"))
         s.add(Step("notiflistener", "cmd notification allow_listener $pkg/$pkg.service.NotificationFeed"))
+        s.add(Step("modes", "cmd notification allow_dnd $pkg"))
         // Runtime permissions. Storage and media last: changing those is what restarts an app.
         for (p in listOf("RECORD_AUDIO", "POST_NOTIFICATIONS", "READ_CONTACTS", "CALL_PHONE", "READ_SMS", "READ_CALENDAR", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"))
             s.add(Step("perm:$p", "pm grant $pkg android.permission.$p", "android.permission.$p"))

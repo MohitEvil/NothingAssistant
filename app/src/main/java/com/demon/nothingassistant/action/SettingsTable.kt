@@ -36,7 +36,7 @@ object SettingsTable {
         Entry("notifications", "Notifications", A + "NOTIFICATION_SETTINGS", listOf("notification", "notifications")),
         Entry("notifhistory", "Notification history", A + "NOTIFICATION_HISTORY", listOf("notification history", "notification log", "past notifications", "old notifications", "notifications history", "history of notifications")),
         Entry("notifaccess", "Notification access", "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS", listOf("notification access", "notification listener")),
-        Entry("dndaccess", "Do Not Disturb access", "android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS", listOf("do not disturb access", "dnd access", "do not disturb", "dnd")),
+        Entry("dndaccess", "Do Not Disturb access", "android.settings.NOTIFICATION_POLICY_ACCESS_SETTINGS", listOf("do not disturb access", "dnd access", "modes access", "modes", "do not disturb", "dnd")),
         Entry("accessibility", "Accessibility", A + "ACCESSIBILITY_SETTINGS", listOf("accessibility")),
         Entry("datetime", "Date and time", A + "DATE_SETTINGS", listOf("date", "time", "date and time", "time zone", "timezone")),
         Entry("language", "Language", A + "LOCALE_SETTINGS", listOf("language", "languages", "locale")),
