@@ -172,6 +172,14 @@ fun AssistantScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    lastAnswer?.takeIf { it.sources.isNotEmpty() }?.let { a ->
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "FROM THE WEB · " + a.sources.take(3).joinToString(" · ") { it.domain.uppercase() },
+                            color = palette.muted, fontFamily = mono, fontSize = 10.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (ui.transcript.isNotBlank()) {
                         Spacer(Modifier.height(10.dp))
                         Text(

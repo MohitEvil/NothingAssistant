@@ -64,8 +64,9 @@ sealed class Command {
         override fun describe() = "Controlling media…"
     }
 
-    data class Search(val query: String) : Command() {
-        override fun describe() = "Searching the web…"
+    /** A web search. By default it is read and shown in the assistant's own window; [inBrowser] is only for "search on Google" / "open in the browser". */
+    data class Search(val query: String, val inBrowser: Boolean = false) : Command() {
+        override fun describe() = if (inBrowser) "Opening Google…" else "Searching the web…"
     }
 
     data class Navigate(val place: String) : Command() {

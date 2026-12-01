@@ -312,3 +312,16 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
   - it stays closed with the screen off or locked, during calls, over music, and after three unanswered windows in a row;
   - **it learns**: it keeps score of whether you actually answer each kind of window (question, conversation, finished task, plain answer) and each time of day. Kinds you keep ignoring stop opening, with an occasional retry in case habits change; questions always get a window.
   - Always reopens after every answer or task (still not with the screen off or locked, or in a call). Off opens the mic only when you start it. Anyone who had Keep listening off before stays on Off.
+
+## Round 22 — Web search that reads, real screen summaries, word-by-word typing
+- **Web search reads the web for you.** "Search X", "search the web for X", "look up X" no longer open a browser. The assistant searches, reads the best pages, and answers in a few sentences (written by the AI when it is on, otherwise by the offline summariser). The window lists the sources under the answer; tap one to open it. "Tell me more" carries on from the pages it read. The mic is not reopened after a web answer, so the sources stay readable.
+- **Google only when you say so**: "search X on Google", "google X", "search this on Google" (after a result), "open this in the browser", or the SEARCH ON GOOGLE button under the answer.
+- **Summarize this screen** now says what the screen is, as a person would: which app, what kind of page, what it is about, the latest messages in a chat, the numbers that matter. Clock, battery, buttons and menus are left out. With AI on, the cleaned screen text (or a picture when the text is sparse) goes to the AI for a spoken summary; without AI an offline writer covers chats, articles, settings pages, mail, video/shopping apps and lists. More ways to ask: "what's this screen about", "give me a quick summary of this page".
+- **Typing animation is word by word**: each word fades in, longer words and commas or full stops take a beat longer, the whole text is laid out from the start so nothing jumps, and it never takes more than nine seconds.
+- **Auto Keep listening is smarter**: it stays closed after you typed (you are at the keyboard); with headphones or Bluetooth connected it is more willing to listen; two answered windows in a row mean the conversation is alive, so it keeps going; web answers are left on screen.
+
+## Round 23 — Work with the results
+- **Open or read a numbered result**: after a web answer say "open the second result" (opens it in the browser) or "read the first one" / "summarise the third one" (the assistant reads that page and tells you what it says, right in the window). Works for results one to five.
+- **Copy / share the answer by voice**: "copy that", "share this".
+- **Faster web search**: the two best pages are read while the quick answer is still being looked up, instead of one after the other. Typing a request also wakes the AI connection ahead of time.
+- Web searches feed the "keeps looking up" interests the same way other searches do.

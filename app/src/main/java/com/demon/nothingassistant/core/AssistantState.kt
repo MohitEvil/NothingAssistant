@@ -28,7 +28,10 @@ data class PendingConfirm(
 )
 
 /** The last thing the assistant said, kept on screen after it finishes speaking so it can be copied, shared or followed up. */
-data class LastAnswer(val question: String, val answer: String)
+/** One web result shown under an answer: tap to open it. */
+data class WebSource(val title: String, val domain: String, val url: String, val snippet: String = "")
+
+data class LastAnswer(val question: String, val answer: String, val sources: List<WebSource> = emptyList(), val query: String? = null)
 
 data class UiState(
     val state: AssistantState = AssistantState.IDLE,

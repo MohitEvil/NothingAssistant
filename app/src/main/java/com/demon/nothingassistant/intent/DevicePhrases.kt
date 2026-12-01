@@ -40,7 +40,7 @@ object DevicePhrases {
         }
 
         // ---- summaries ----
-        Regex("^(?:summari[sz]e|sum up|summary of|give me (?:a |the )?(?:summary|gist) of|tl;?dr)(?: of)?(?: this| the| my| what'?s on(?: the)?)?(?: (screen|page|article|text|messages?|sms|texts?|website|post))?$", I).find(t)?.let { m ->
+        Regex("^(?:summari[sz]e|sum up|summary of|give me (?:a |the )?(?:short |quick )?(?:summary|gist) of|tl;?dr|what(?:'s| is) this (?:screen|page) about|explain (?:this|the) (?:screen|page))(?: of)?(?: this| the| my| what'?s on(?: my| the)?| what is on(?: my| the)?)?(?: (screen|page|article|text|messages?|sms|texts?|website|post|window))?$", I).find(t)?.let { m ->
             return Command.Summarize(m.groupValues[1].ifEmpty { "screen" })
         }
 

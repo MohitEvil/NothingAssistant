@@ -43,7 +43,8 @@ object IntentEngine {
         "^(?:send\\s+(?:a\\s+)?(?:message|text|sms|msg)\\s+to|text|message|sms|msg)\\s+(.+?)\\s+(?:saying|that says|says|that)\\s+(.+)$",
         R
     )
-    private val searchRegex = Regex("^(?:search(?: the web| google)?(?: for)?|google|look up)\\s+(.+)$", R)
+    private val searchRegex = Regex("^(search(?: the web| the internet| online| google)?(?: for)?|web search(?: for)?|google|look up|look online for)\\s+(.+)$", R)
+    private val openInBrowser = Regex("^(?:open|show|see|view|continue|do)(?: it| this| that| these| the results?| the search)?(?: in| on) (?:the |my )?(?:browser|chrome|google)$", R)
     private val questionRegex = Regex("^(?:who|what|when|where|why|how)\\b.+", R)
     private val navigateRegex = Regex("^(?:navigate to|directions to|take me to|route to|navigate)\\s+(.+)$", R)
     private val openRegex = Regex("^(?:open|launch|start|run)\\s+(.+)$", R)
@@ -167,7 +168,8 @@ object IntentEngine {
 
         // Maps and web
         navigateRegex.find(s)?.let { m -> return Command.Navigate(m.groupValues[1].trim()) }
-        searchRegex.find(s)?.let { m -> return Command.Search(m.groupValues[1].trim()) }
+        if (openInBrowser.matches(s.trim().trimEnd('.', '!'))) return Command.Search("this", inBrowser = true)
+        searchRegex.find(s)?.let { m -> return Command.Search(m.groupValues[2].trim(), inBrowser = m.groupValues[1].lowercase().let { it.startsWith("google") || it.endsWith("google") }) }
         if (questionRegex.matches(s)) return Command.Question(s)
 
         ControlIntents.late(s, l)?.let { return it }

@@ -252,6 +252,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (t.isEmpty()) return
         haptics.veryLightTap()
         stopEverything()
+        lastInputTyped = true
+        runCatching { brain.warmUp() }
         process(t)
     }
 
@@ -259,6 +261,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     fun repeatLast() {
         val a = lastAnswer.value ?: return
         stopEverything()
+        pendingSources = a.sources; pendingQuery = a.query
         respond(a.question, a.answer)
     }
 
@@ -468,6 +471,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     private fun heard(text: String) {
         autoSilence = 0
+        lastInputTyped = false
         if (mode == Mode.FOLLOWUP) learnWindow(true)
         haptics.veryLightTap()
         process(text)
@@ -701,6 +705,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
                     return@launch
                 }
             }
+            // "Open the second result", "read the first one", "copy that", "share that": about the answer just shown.
+            if (resultCommand(text)) return@launch
             // "Do it again", "and Bluetooth too": built from what just worked.
             com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { execute(it, text); return@launch }
             val grammar = bestParse(text)
@@ -715,6 +721,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
     }
 
     private suspend fun execute(cmd: Command, text: String) {
+        if (cmd is Command.Search && !cmd.inBrowser) { readWeb(text, cmd.query); return }
+        if (cmd is Command.Summarize && !Regex("^(?:message|sms|text)", RegexOption.IGNORE_CASE).containsMatchIn(cmd.what)) { summarizeScreen(text); return }
         haptics.lightTap()
         if (actions.isSlow(cmd)) transition(AssistantState.EXECUTING, cmd.describe(), text)
         when (val result = actions.runSuspend(cmd)) {
@@ -895,12 +903,129 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (settings.memoryOn) scope.launch { runCatching { com.demon.nothingassistant.ai.Mem.learn(brain, user, reply) } }
     }
 
+    /** Result list and search words that go with the next answer shown (a web search). */
+    private var pendingSources: List<com.demon.nothingassistant.core.WebSource> = emptyList()
+    private var pendingQuery: String? = null
+    /** The last answer was a web read with sources on screen: leave the screen to be read instead of opening the mic. */
+    private var lastWasWeb = false
+
+    /** "Search X": the web is searched, the best pages are read, and what they say is shown here with the sources. Google opens only when asked. */
+    private suspend fun readWeb(text: String, queryIn: String) {
+        val q = if (Regex("^(?:this|that|it)$", RegexOption.IGNORE_CASE).matches(queryIn.trim())) com.demon.nothingassistant.action.WebInfo.lastQuery ?: "" else queryIn.trim()
+        if (q.isBlank()) { fail("What should I search for?", text, session = true); return }
+        com.demon.nothingassistant.action.WebInfo.lastQuery = q
+        haptics.lightTap()
+        transition(AssistantState.THINKING, "Searching the web…", text)
+        val r = runCatching { com.demon.nothingassistant.action.WebInfo.research(q) }.getOrNull()
+        if (r == null || (r.sources.isEmpty() && r.corpus.isBlank())) {
+            fail("I couldn't reach the web right now, or found nothing for “$q”. Check your internet and try again.", text); return
+        }
+        var summary: String? = null
+        if (brain.configured()) {
+            transition(AssistantState.THINKING, "Reading the results…", text)
+            val sys = "You are a voice assistant. The user asked for a web search. Using ONLY the web text below, tell them what they asked in three to five short sentences: the direct answer first, then the most useful facts. Plain spoken language, no markdown, no bullet points, no links, and never say 'according to the results'. If the sources disagree or say little, say so in a few words. Answer in the user's language."
+            summary = brain.ask(emptyList(), "Search: $q\n\nWeb text:\n" + r.corpus.take(3600), sys, fast = true).getOrNull()?.trim()?.takeIf { it.length > 20 }
+        }
+        val out = summary ?: r.offline.ifBlank { r.sources.firstOrNull()?.snippet.orEmpty() }
+        if (out.isBlank()) { fail("I found pages for “$q” but couldn't read them. Say “search $q on Google” to open them.", text); return }
+        com.demon.nothingassistant.action.WebInfo.continueFrom(r.paragraphs, 0)
+        history.addPair(text, out, "chat")
+        pendingSources = r.sources; pendingQuery = q
+        webSources = r.sources; webQuery = q
+        if (settings.memoryOn) com.demon.nothingassistant.ai.Mem.noteUse(text, topic = q)
+        respond(text, out)
+    }
+
+    /** Sources of the last web read and the last answer shown; they outlive the next question so "open the second one" still works. */
+    private var webSources: List<com.demon.nothingassistant.core.WebSource> = emptyList()
+    private var lastShown: String = ""
+
+    private val ordinals = mapOf("first" to 1, "1st" to 1, "top" to 1, "one" to 1, "1" to 1, "second" to 2, "2nd" to 2, "two" to 2, "2" to 2, "third" to 3, "3rd" to 3, "three" to 3, "3" to 3,
+        "fourth" to 4, "4th" to 4, "four" to 4, "4" to 4, "fifth" to 5, "5th" to 5, "five" to 5, "5" to 5)
+    private val resultRx = Regex("^(?:please )?(open|read|summari[sz]e|show|go to|visit)(?: me)?(?: the)? (?:(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|top)(?: (?:one|result|link|source|page|site))?|(?:result|link|source|number|page) (one|two|three|four|five|[1-5]))$", RegexOption.IGNORE_CASE)
+    private val copyShareRx = Regex("^(copy|share)(?: (?:this|that|it|the answer|the summary|the result))$", RegexOption.IGNORE_CASE)
+
+    /** Commands about what is on screen: a numbered web result (open it, or read it here) and copy / share the answer. Returns true when it handled one. */
+    private suspend fun resultCommand(text: String): Boolean {
+        val t = text.trim().trimEnd('.', '!', '?')
+        copyShareRx.find(t)?.let { m ->
+            if (lastShown.isBlank()) return false
+            if (m.groupValues[1].equals("copy", true)) {
+                runCatching { context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Nothing Assistant", lastShown)) }
+                success("Copied.", text)
+            } else {
+                runCatching {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, lastShown)
+                    context.startActivity(android.content.Intent.createChooser(send, "Share answer").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                success("Sharing it.", text)
+            }
+            return true
+        }
+        val m = resultRx.find(t) ?: return false
+        if (webSources.isEmpty()) return false
+        val n = ordinals[(m.groupValues[2].ifEmpty { m.groupValues[3] }).lowercase()] ?: return false
+        val src = webSources.getOrNull(n - 1) ?: run { fail("I only found ${webSources.size} results.", text, session = true); return true }
+        val verb = m.groupValues[1].lowercase()
+        if (verb == "open" || verb == "go to" || verb == "visit") {
+            haptics.lightTap()
+            val ok = runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(src.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+            if (ok) success("Opening ${src.domain}.", text) else fail("I couldn't open that page.", text)
+            return true
+        }
+        // Read it here: the page's own text, boiled down.
+        haptics.lightTap()
+        transition(AssistantState.THINKING, "Reading ${src.domain}…", text)
+        val paras = com.demon.nothingassistant.action.WebInfo.readPage(src.url)
+        if (paras.isEmpty()) { fail("I couldn't read that page here. Say “open the ${verbOrdinal(n)} one” to see it in the browser.", text, session = true); return true }
+        var out: String? = null
+        if (brain.configured()) {
+            val sys = "You are a voice assistant. Summarise this web page for the user in three to five short spoken sentences: what it is and the facts that matter. No markdown, no links."
+            out = brain.ask(emptyList(), "Page: ${src.title}\n\n" + paras.joinToString("\n").take(3600), sys, fast = true).getOrNull()?.trim()?.takeIf { it.length > 20 }
+        }
+        val summary = out ?: com.demon.nothingassistant.ai.Summarizer.summarize(paras.joinToString(" "), 520, 4, webQuery)
+        com.demon.nothingassistant.action.WebInfo.continueFrom(paras, 0)
+        history.addPair(text, summary, "chat")
+        pendingSources = webSources; pendingQuery = webQuery
+        respond(text, summary)
+        return true
+    }
+
+    private fun verbOrdinal(n: Int) = listOf("first", "second", "third", "fourth", "fifth").getOrElse(n - 1) { "first" }
+    private var webQuery: String? = null
+
+    /** "Summarize this screen": said the way a person would, not a list of the words on it. */
+    private suspend fun summarizeScreen(text: String) {
+        haptics.lightTap()
+        transition(AssistantState.THINKING, "Reading the screen…", text)
+        val snap = com.demon.nothingassistant.action.ScreenSummary.capture(context)
+        if (snap == null) { fail("Turn on Accessibility in Phone control access so I can read the screen.", text); return }
+        val content = com.demon.nothingassistant.action.ScreenSummary.content(snap.lines)
+        var out: String? = null
+        if (brain.configured()) {
+            val sparse = content.joinToString(" ").length < 120
+            val img = if (sparse && settings.aiVision) com.demon.nothingassistant.access.NothingAccess.instance?.let { runCatching { com.demon.nothingassistant.access.Ocr.screenJpeg(it) }.getOrNull() } else null
+            if (content.isNotEmpty() || img != null) {
+                val sys = "You are a voice assistant summarising the user's phone screen, as a person looking over their shoulder would. In two to four short spoken sentences say what kind of screen it is (app and page), what it is about, and the facts that matter (names, numbers, dates, the latest messages, what needs attention). Never list buttons, menus or labels, never say 'the screen shows the text'. Use the language of the content. No markdown."
+                val body = if (content.isEmpty()) "Summarise this screen." else com.demon.nothingassistant.action.ScreenSummary.forAi(snap)
+                out = brain.ask(emptyList(), body, sys, img, fast = true).getOrNull()?.trim()?.takeIf { it.length > 15 }
+            }
+        }
+        if (out == null) out = com.demon.nothingassistant.action.ScreenSummary.offline(snap).ifBlank { null }
+        if (out == null) { fail("There isn't enough on this screen to summarise.", text); return }
+        history.addPair(text, out, "chat")
+        respond(text, out)
+    }
+
     /** Shows and speaks an answer, then opens the mic again for a follow-up. */
     private fun respond(text: String, rawReply: String) {
         val reply = com.demon.nothingassistant.ai.TextClean.decode(rawReply)
         val token = ++flow
         lastQ = text; lastReply = reply
-        lastAnswer.value = LastAnswer(text, reply)
+        lastAnswer.value = LastAnswer(text, reply, pendingSources, pendingQuery)
+        lastWasWeb = pendingSources.isNotEmpty()
+        lastShown = reply
+        pendingSources = emptyList(); pendingQuery = null
         transition(AssistantState.SPEAKING, "", text, reply = reply)
         haptics.veryLightTap()
         say(reply) { if (token == flow) afterReply() }
@@ -1015,7 +1140,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     // ---- Results ----
 
     /** Commands that put another app in front, where the mic can't keep listening. */
-    private fun opensAnotherApp(c: Command) = c is Command.Screen || c is Command.Search || c is Command.Navigate || c is Command.Call ||
+    private fun opensAnotherApp(c: Command) = c is Command.Screen || (c is Command.Search && c.inBrowser) || c is Command.Navigate || c is Command.Call ||
         c is Command.ComposeSms || c === Command.Camera || c is Command.OpenSettings || c is Command.OpenSetting ||
         c is Command.OpenUrl || c is Command.Email || c is Command.AddEvent || c === Command.Wallpaper ||
         c === Command.ShowAlarms || c is Command.OpenApp || c is Command.LaunchPackage || c is Command.PlayMusic ||
@@ -1065,11 +1190,26 @@ class AssistantController(private val context: Context, val settings: Settings) 
     private var nextKind = "reply"
     private var curKind = "reply"
     private var probe = 0
+    /** The last thing the user gave was typed: they are at the keyboard, so the mic is not opened for them. */
+    @Volatile private var lastInputTyped = false
+    /** Windows answered in a row: while that goes on, the conversation is clearly alive. */
+    private var hitStreak = 0
+
+    /** Headphones or a Bluetooth device are connected: talking is easy and likely. */
+    private fun handsFree(): Boolean = runCatching {
+        val am = context.getSystemService(android.media.AudioManager::class.java)
+        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any {
+            it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+    }.getOrDefault(false)
 
     private fun timeSlot(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) { in 5..11 -> "m"; in 12..17 -> "a"; in 18..22 -> "e"; else -> "n" }
 
     /** Remember whether the user answered the window the assistant opened by itself, for this kind of window and time of day. */
     private fun learnWindow(answered: Boolean) {
+        hitStreak = if (answered) hitStreak + 1 else 0
         runCatching {
             val e = listenPrefs.edit()
             for (key in listOf("k_$curKind", "t_${timeSlot()}")) {
@@ -1084,11 +1224,12 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     /** Should an auto window open for this kind, given how often the user has replied to such windows? Questions are always allowed; others need a reply rate of about one in four. */
     private fun learnedAllows(kind: String): Boolean {
-        if (kind == "q") return true
+        if (kind == "q" || hitStreak >= 2) return true
         return runCatching {
             fun rate(key: String): Pair<Int, Float> { val h = listenPrefs.getInt("${key}_h", 0); val m = listenPrefs.getInt("${key}_m", 0); return (h + m) to (if (h + m == 0) 1f else h.toFloat() / (h + m)) }
             val (n1, r1) = rate("k_$kind"); val (n2, r2) = rate("t_${timeSlot()}")
-            val bad = (n1 >= 4 && r1 < 0.25f) || (n2 >= 6 && r2 < 0.18f)
+            val free = handsFree()
+            val bad = if (free) (n1 >= 8 && r1 < 0.12f) else (n1 >= 4 && r1 < 0.25f) || (n2 >= 6 && r2 < 0.18f)
             if (!bad) true else { probe++; probe % 6 == 0 } // now and then try again, in case habits changed
         }.getOrDefault(true)
     }
@@ -1097,6 +1238,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     private fun sensibleToOpen(question: Boolean): Boolean {
         if (liveOn.value) return true
         val always = settings.listenMode == "always"
+        if (lastInputTyped && !always) return false
         if (SystemClock.uptimeMillis() - autoSilenceAt > 10 * 60_000L) autoSilence = 0
         if (autoSilence >= 3 && !question && !always) return false
         return runCatching {
@@ -1127,6 +1269,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     private fun replyInvitesMore(): Boolean {
         val r = lastReply.trim()
         if (r.endsWith("?") || r.endsWith("؟")) { nextKind = "q"; return true }
+        if (lastWasWeb && settings.listenMode != "always") return false
         if (settings.listenMode == "always") { nextKind = "reply"; return true }
         nextKind = if (inSession) "chat" else "reply"
         return replyInvitesMoreRaw(r) && learnedAllows(nextKind)

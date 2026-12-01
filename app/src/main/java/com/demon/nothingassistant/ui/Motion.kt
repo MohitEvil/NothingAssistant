@@ -31,24 +31,40 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** Words appear one by one, like it is typing as it speaks. The layout is reserved up front, so nothing jumps. */
+/**
+ * Words appear one at a time, each fading in, at a pace that follows the word: longer words and commas, full stops and question marks take a beat longer.
+ * The space for the whole text is reserved from the start (the unshown words are drawn invisible), so nothing jumps around. At most nine seconds in total.
+ */
 @Composable
 fun TypeText(text: String, color: Color, fontSize: TextUnit = 16.sp, textAlign: TextAlign = TextAlign.Center, modifier: Modifier = Modifier, fontFamily: androidx.compose.ui.text.font.FontFamily? = null, lineHeight: TextUnit = TextUnit.Unspecified) {
     val on = LocalUiStyle.current.typing
     val words = remember(text) { text.split(" ") }
     var n by remember(text) { mutableIntStateOf(if (on) 0 else words.size) }
+    val fade = remember(text) { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(text, on) {
         if (!on) { n = words.size; return@LaunchedEffect }
-        // about 4 words a second, never more than 9 seconds in total
-        val per = (250L).coerceAtMost(9000L / words.size.coerceAtLeast(1))
-        for (i in 1..words.size) { n = i; delay(per) }
+        val raw = words.map { w ->
+            val base = 70L + 26L * w.length.coerceAtMost(12)
+            val beat = when { w.endsWith(".") || w.endsWith("?") || w.endsWith("!") || w.endsWith("।") -> 230L; w.endsWith(",") || w.endsWith(";") || w.endsWith(":") -> 110L; else -> 0L }
+            (base + beat).coerceIn(95L, 420L)
+        }
+        val scale = (9000f / raw.sum().coerceAtLeast(1)).coerceAtMost(1f)
+        for (i in 1..words.size) {
+            n = i
+            fade.snapTo(0f)
+            launch { fade.animateTo(1f, tween(190)) }
+            delay((raw[i - 1] * scale).toLong().coerceAtLeast(40L))
+        }
     }
-    val shown = words.take(n).joinToString(" ")
+    val done = words.take((n - 1).coerceAtLeast(0)).joinToString(" ")
+    val current = if (n >= 1) (if (n > 1) " " else "") + words[n - 1] else ""
     val rest = if (n < words.size) " " + words.drop(n).joinToString(" ") else ""
     Text(
         buildAnnotatedString {
-            append(shown)
+            append(done)
+            withStyle(SpanStyle(color = color.copy(alpha = if (n >= words.size && fade.value >= 1f) 1f else fade.value))) { append(current) }
             withStyle(SpanStyle(color = Color.Transparent)) { append(rest) }
         },
         color = color, fontSize = fontSize, textAlign = textAlign, modifier = modifier, fontFamily = fontFamily, lineHeight = lineHeight

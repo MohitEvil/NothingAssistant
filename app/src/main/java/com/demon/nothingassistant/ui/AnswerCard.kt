@@ -85,14 +85,29 @@ fun AnswerCard(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.heightIn(max = 170.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.heightIn(max = if (answer.sources.isEmpty()) 170.dp else 300.dp).verticalScroll(rememberScrollState())) {
             Text(answer.answer, color = palette.fg, fontFamily = NFont.headline, fontSize = 16.sp, lineHeight = 22.sp)
+            if (answer.sources.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Text("FROM THE WEB", color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 2.sp)
+                answer.sources.take(5).forEach { s ->
+                    Column(
+                        Modifier.fillMaxWidth().clickable {
+                            runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(s.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        }.padding(top = 10.dp)
+                    ) {
+                        Text(s.title, color = palette.fg, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2)
+                        Text(s.domain.uppercase(), color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 1.sp)
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MiniChip("COPY", palette) { copyText(ctx, answer.answer) }
             MiniChip("SHARE", palette) { shareText(ctx, answer.answer) }
             MiniChip("SAY AGAIN", palette, onRepeat)
+            if (answer.query != null) MiniChip("SEARCH ON GOOGLE", palette) { onFollowUp("search ${answer.query} on google") }
         }
         Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -126,7 +141,7 @@ private val SUGGESTIONS = listOf(
     "turn on the flashlight", "set a timer for 5 minutes", "what's the weather today", "text Mom saying on my way",
     "open the camera", "what can you do", "how much battery is left", "tell me a joke",
     "play some music", "summarize this screen", "set an alarm for 7 am", "turn on do not disturb",
-    "explain what's on my screen", "help me reply to this message"
+    "search the web for the latest phones", "what's this screen about", "help me reply to this message"
 )
 
 /** Four tappable examples that change through the day, so the idle screen teaches what the assistant can do. */

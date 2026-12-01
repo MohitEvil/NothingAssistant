@@ -140,14 +140,10 @@ class ActionEngine(context: Context) {
 
     private suspend fun summarize(what: String): ActionResult {
         if (what.startsWith("message") || what.startsWith("sms") || what.startsWith("text")) return device.readSms(5, null, true)
-        val svc = com.demon.nothingassistant.access.NothingAccess.instance ?: return ActionResult.Failure("Turn on Accessibility in Phone control access so I can read the screen.")
-        var text = svc.visibleText(120).joinToString(". ")
-        if (text.length < 80) {
-            val ocr = com.demon.nothingassistant.access.Ocr.read(svc)
-            if (!ocr.isNullOrEmpty()) text = ocr.joinToString(". ") { it.text }
-        }
-        if (text.length < 40) return ActionResult.Failure("There isn't enough text on this screen to summarise.")
-        return ActionResult.Success(com.demon.nothingassistant.ai.Summarizer.summarize(text, 360, 3))
+        val snap = ScreenSummary.capture(app) ?: return ActionResult.Failure("Turn on Accessibility in Phone control access so I can read the screen.")
+        val out = ScreenSummary.offline(snap)
+        if (out.isBlank()) return ActionResult.Failure("There isn't enough text on this screen to summarise.")
+        return ActionResult.Success(out)
     }
 
     private suspend fun undo(): ActionResult {
@@ -161,6 +157,7 @@ class ActionEngine(context: Context) {
         is Command.ReadSms -> device.readSms(cmd.count, cmd.from, cmd.summary)
         Command.DeleteScreenshot -> device.deleteScreenshot()
         is Command.Summarize -> summarize(cmd.what)
+        is Command.Search -> if (cmd.inBrowser) search(cmd.query) else webRead(cmd.query)
         Command.Undo -> undo()
         is Command.SetDefaultAssistant -> ui.setDefaultAssistant(cmd.name)
         Command.UiRepeat -> lastScreen?.let { runSuspendInner(it) } ?: ActionResult.Failure("I don't have anything to repeat yet.")
@@ -255,7 +252,7 @@ class ActionEngine(context: Context) {
     }
 
     /** True for commands that take a moment because they drive another screen. */
-    fun isSlow(cmd: Command): Boolean = cmd is Command.Screen || cmd is Command.Weather || cmd is Command.Priv || cmd is Command.Task || cmd is Command.News || cmd is Command.Nav || cmd is Command.AppSearch || cmd is Command.SmartSearch || cmd is Command.PlayIn || cmd is Command.InstallApp || cmd is Command.UpdateApp || cmd is Command.SetDefaultAssistant || cmd is Command.ReadSms || cmd === Command.DeleteScreenshot || cmd is Command.Summarize || cmd === Command.Undo || cmd is Command.Toggle || cmd is Command.SetValue || cmd is Command.GlobalAction ||
+    fun isSlow(cmd: Command): Boolean = cmd is Command.Screen || cmd is Command.Weather || cmd is Command.Priv || cmd is Command.Task || cmd is Command.News || cmd is Command.Nav || cmd is Command.AppSearch || cmd is Command.SmartSearch || cmd is Command.PlayIn || cmd is Command.InstallApp || cmd is Command.UpdateApp || cmd is Command.SetDefaultAssistant || cmd is Command.ReadSms || cmd === Command.DeleteScreenshot || cmd is Command.Summarize || (cmd is Command.Search && !cmd.inBrowser) || cmd === Command.Undo || cmd is Command.Toggle || cmd is Command.SetValue || cmd is Command.GlobalAction ||
         cmd is Command.UiTap || cmd is Command.UiFind || cmd is Command.UiType || cmd is Command.UiScroll || cmd === Command.ReadScreen ||
         (cmd is Command.AppAction && (cmd.op == AppOp.FORCE_STOP || cmd.op == AppOp.CLEAR_CACHE))
 
@@ -339,7 +336,7 @@ class ActionEngine(context: Context) {
     /** "Search X on Instagram": open it, find its search box, search. The web is only used if there is no such app. */
     private suspend fun appSearch(c: Command.AppSearch): ActionResult {
         val hit = findApp(c.app) ?: findApp(c.app, fuzzy = true)
-            ?: return run(Command.Search("${c.query} ${c.app}"))
+            ?: return runSuspendInner(Command.Search("${c.query} ${c.app}"))
         return runChain(Command.Chain(listOf(Command.LaunchPackage(hit.pkg, hit.label), Command.UiSearch(c.query, false))))
     }
 
@@ -354,7 +351,7 @@ class ActionEngine(context: Context) {
             }
         }
         SettingsTable.resolve(c.query)?.let { if (it.score >= 0.95) return system.openSetting(it.entry) }
-        return run(Command.Search(c.query))
+        return runSuspendInner(Command.Search(c.query))
     }
 
     /** Play in a named app (it is a music or video app because you named it), else the default from Settings, else YouTube / the music search. */
@@ -816,7 +813,16 @@ class ActionEngine(context: Context) {
         return ActionResult.Success("Battery's at $pct%$state.")
     }
 
-    private fun search(query: String): ActionResult {
+    /** Reads the web and answers in words (the assistant's window adds the result list). Used when nothing else is in a position to show it. */
+    private suspend fun webRead(query: String): ActionResult {
+        val q = if (Regex("^(?:this|that|it)$", RegexOption.IGNORE_CASE).matches(query.trim())) WebInfo.lastQuery ?: query else query
+        WebInfo.lastQuery = q
+        val r = WebInfo.research(q) ?: return ActionResult.Failure("I couldn't reach the web right now. Check your internet and try again.")
+        return if (r.offline.isBlank()) ActionResult.Failure("I couldn't find anything about “$q”.") else ActionResult.Success(r.offline)
+    }
+
+    private fun search(rawQuery: String): ActionResult {
+        val query = if (Regex("^(?:this|that|it)$", RegexOption.IGNORE_CASE).matches(rawQuery.trim())) WebInfo.lastQuery ?: rawQuery else rawQuery
         val intent = Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, query)
         if (launch(intent)) return ActionResult.Success(pick("Here's what I found for “$query”.", "Looking up “$query”."))
         val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))

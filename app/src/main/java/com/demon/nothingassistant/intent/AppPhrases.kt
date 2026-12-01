@@ -36,7 +36,7 @@ object AppPhrases {
             val q = m.groupValues[1].trim()
             val where = m.groupValues[2].trim().lowercase()
             if (q.isEmpty() || where.isEmpty()) return@let
-            if (where in webApps) return Command.Search(q)
+            if (where in webApps) return Command.Search(q, inBrowser = Regex("google|chrome|browser|bing|duckduckgo", I).containsMatchIn(where))
             if (where in hereWords) return if (t.lowercase().startsWith("search")) Command.SmartSearch(q) else null
             // "find bluetooth in settings" stays a settings lookup when the "app" is really the settings app
             return Command.AppSearch(where, q)

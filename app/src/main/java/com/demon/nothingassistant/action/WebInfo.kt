@@ -210,6 +210,103 @@ object WebInfo {
         out
     }
 
+    // ---- Reading the web: results, then the pages themselves ----
+
+    /** What a web search found. [corpus] is the text to read from (snippets and the top pages); [offline] is a summary that needs no AI. */
+    class WebRead(val sources: List<com.demon.nothingassistant.core.WebSource>, val corpus: String, val offline: String, val paragraphs: List<String>)
+
+    @Volatile var lastQuery: String? = null
+
+    /** Remembers the page text read for the last search, so "tell me more" carries on from it. */
+    fun continueFrom(paragraphs: List<String>, from: Int) { lastSentences = paragraphs; lastIdx = from }
+
+    private fun hostOf(u: String): String = runCatching { URL(u).host.removePrefix("www.").removePrefix("m.") }.getOrDefault("")
+
+    private fun ddgResults(q: String): List<com.demon.nothingassistant.core.WebSource> {
+        val html = get("https://html.duckduckgo.com/html/?q=${URLEncoder.encode(q, "UTF-8")}", 7000)
+        val out = ArrayList<com.demon.nothingassistant.core.WebSource>()
+        val blocks = Regex("<div class=\"[^\"]*result__body[^\"]*\".*?(?=<div class=\"[^\"]*result__body|\\z)", RegexOption.DOT_MATCHES_ALL).findAll(html)
+        for (b in blocks) {
+            val v = b.value
+            val a = Regex("class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).find(v) ?: continue
+            var url = a.groupValues[1].replace("&amp;", "&")
+            Regex("uddg=([^&]+)").find(url)?.let { url = java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }
+            if (url.startsWith("//")) url = "https:$url"
+            if (!url.startsWith("http") || url.contains("duckduckgo.com/y.js")) continue
+            val title = unescape(a.groupValues[2]).trim()
+            val snip = Regex("class=\"result__snippet\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).find(v)?.groupValues?.get(1)?.let(::unescape)?.trim().orEmpty()
+            if (title.isNotEmpty()) out.add(com.demon.nothingassistant.core.WebSource(title.take(110), hostOf(url), url, snip))
+            if (out.size >= 7) break
+        }
+        return out
+    }
+
+    private fun bingResults(q: String): List<com.demon.nothingassistant.core.WebSource> {
+        val html = get("https://www.bing.com/search?q=${URLEncoder.encode(q, "UTF-8")}&setlang=en&cc=IN", 7000)
+        val out = ArrayList<com.demon.nothingassistant.core.WebSource>()
+        for (m in Regex("<li class=\"b_algo\".*?</li>", RegexOption.DOT_MATCHES_ALL).findAll(html)) {
+            val a = Regex("<h2[^>]*><a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).find(m.value) ?: continue
+            val url = a.groupValues[1].replace("&amp;", "&")
+            if (!url.startsWith("http")) continue
+            val snip = Regex("<p[^>]*>(.*?)</p>", RegexOption.DOT_MATCHES_ALL).find(m.value)?.groupValues?.get(1)?.let(::unescape)?.replace(Regex("^[A-Z][a-z]{2} \\d{1,2}, \\d{4}\\s*[·\\-–]\\s*"), "")?.trim().orEmpty()
+            out.add(com.demon.nothingassistant.core.WebSource(unescape(a.groupValues[2]).trim().take(110), hostOf(url), url, snip))
+            if (out.size >= 7) break
+        }
+        return out
+    }
+
+    /** The readable paragraphs of a page: no menus, scripts, forms or footers. */
+    private fun pageParagraphs(url: String): List<String> {
+        val html = get(url, 4500)
+        val body = html.replace(Regex("(?is)<(script|style|nav|header|footer|aside|form|noscript|svg|iframe)[^>]*>.*?</\\1>"), " ")
+        val out = ArrayList<String>()
+        for (m in Regex("(?is)<p[^>]*>(.*?)</p>").findAll(body)) {
+            val t = unescape(m.groupValues[1]).replace(Regex("\\s+"), " ").trim()
+            if (t.length >= 70 && t.count { it == ' ' } >= 10 && !Regex("(?i)cookie|subscribe|sign up|all rights reserved|privacy policy|javascript").containsMatchIn(t)) out.add(t)
+            if (out.size >= 14) break
+        }
+        return out
+    }
+
+    /** The readable paragraphs of one page, for "read the second one". Empty when the page can't be read. */
+    suspend fun readPage(url: String): List<String> = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.withTimeoutOrNull(7000) { runCatching { pageParagraphs(url) }.getOrNull() }.orEmpty()
+    }
+
+    /** Searches the web, reads the best pages and boils them down. Null only when the web can't be reached at all. */
+    suspend fun research(question: String): WebRead? = withContext(Dispatchers.IO) {
+        val q = clean(question).ifBlank { question }.trim()
+        val kws = keywords(q)
+        var results: List<com.demon.nothingassistant.core.WebSource> = emptyList()
+        var direct: String? = null
+        var pages: List<List<String>> = emptyList()
+        coroutineScope {
+            val a = async { runCatching { ddgResults(q) }.getOrNull().orEmpty() }
+            val b = async { runCatching { bingResults(q) }.getOrNull().orEmpty() }
+            val c = async { runCatching { kotlinx.coroutines.withTimeoutOrNull(6000) { answer(question, null) } }.getOrNull() }
+            val merged = ArrayList<com.demon.nothingassistant.core.WebSource>()
+            val seen = HashSet<String>()
+            for (s in a.await() + b.await()) if (seen.add(s.domain + s.title.take(24).lowercase())) merged.add(s)
+            // Pages that match the words asked, and that give a reason to read them, first.
+            val ranked = merged.sortedByDescending { s -> kws.count { s.title.lowercase().contains(it) || s.snippet.lowercase().contains(it) } * 2 + (if (s.snippet.length > 60) 1 else 0) }.take(6)
+            results = ranked
+            // The two best pages are read while the quick answer is still being looked up, and nothing waits long.
+            val readers = ranked.filter { !it.domain.contains("youtube") && !it.domain.contains("facebook") && !it.domain.contains("instagram") && !it.domain.contains("twitter") && !it.domain.endsWith("x.com") }
+                .take(2).map { s -> async { kotlinx.coroutines.withTimeoutOrNull(5000) { runCatching { pageParagraphs(s.url) }.getOrNull() }.orEmpty() } }
+            direct = c.await()
+            pages = readers.map { it.await() }
+        }
+        if (results.isEmpty() && direct == null) return@withContext null
+        val paragraphs = pages.flatten()
+        val corpus = buildString {
+            direct?.let { append(it).append("\n") }
+            for (s in results.take(5)) if (s.snippet.isNotBlank()) append(s.snippet).append("\n")
+            for (p in paragraphs.take(10)) append(p.take(420)).append("\n")
+        }.trim()
+        val offline = com.demon.nothingassistant.ai.Summarizer.summarize(corpus, 520, 4, q).ifBlank { direct ?: results.firstOrNull()?.snippet.orEmpty() }
+        WebRead(results, corpus, offline, paragraphs)
+    }
+
     private fun shorten(t: String): String {
         val parts = sentences(t)
         if (parts.size <= 1) return t.take(380)
