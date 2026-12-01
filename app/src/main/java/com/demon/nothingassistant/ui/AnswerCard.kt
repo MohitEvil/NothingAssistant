@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -57,6 +59,30 @@ fun MiniChip(text: String, palette: GlyphPalette, onClick: () -> Unit) {
     }
 }
 
+/** A tidy numbered list of stories or results: headline, then where it is from. Tap one to open it. */
+@Composable
+fun StoryList(sources: List<com.demon.nothingassistant.core.WebSource>, palette: GlyphPalette, modifier: Modifier = Modifier, maxHeight: Dp = 330.dp) {
+    val ctx = LocalContext.current
+    Column(modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
+        sources.forEachIndexed { i, s ->
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(s.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }.padding(vertical = 11.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Text("%02d".format(i + 1), color = palette.muted, fontFamily = NFont.label, fontSize = 11.sp, modifier = Modifier.width(32.dp).padding(top = 3.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(s.title, color = palette.fg, fontFamily = NFont.headline, fontSize = 15.sp, lineHeight = 21.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(s.domain.uppercase(), color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 1.sp)
+                }
+            }
+            if (i < sources.size - 1) Box(Modifier.fillMaxWidth().height(1.dp).background(palette.dim.copy(alpha = 0.45f)))
+        }
+    }
+}
+
 /** What the assistant just said, with copy / share / repeat and ready-made follow-ups. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,7 +103,7 @@ fun AnswerCard(
             .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("ANSWER", color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 2.sp)
+            Text(answer.title ?: "ANSWER", color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 2.sp)
             Box(Modifier.weight(1f))
             Text(
                 "CLOSE", color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 2.sp,
@@ -85,7 +111,8 @@ fun AnswerCard(
             )
         }
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.heightIn(max = if (answer.sources.isEmpty()) 170.dp else 300.dp).verticalScroll(rememberScrollState())) {
+        if (answer.title != null && answer.sources.isNotEmpty()) StoryList(answer.sources, palette, maxHeight = 360.dp)
+        else Column(Modifier.heightIn(max = if (answer.sources.isEmpty()) 170.dp else 300.dp).verticalScroll(rememberScrollState())) {
             Text(answer.answer, color = palette.fg, fontFamily = NFont.headline, fontSize = 16.sp, lineHeight = 22.sp)
             if (answer.sources.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))

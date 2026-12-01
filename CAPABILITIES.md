@@ -325,3 +325,9 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - **Copy / share the answer by voice**: "copy that", "share this".
 - **Faster web search**: the two best pages are read while the quick answer is still being looked up, instead of one after the other. Typing a request also wakes the AI connection ahead of time.
 - Web searches feed the "keeps looking up" interests the same way other searches do.
+
+## Round 24 — Instant simple tasks, tidy lists
+- **Simple commands no longer wait for an AI.** A command the built-in grammar understands ("set screen timeout to 30 minutes", "turn on Bluetooth", "volume 40") now runs immediately, whatever its length (up to 14 words). Before, with the AI on, anything over five words was sent to the cloud planner first, together with a screenshot, which cost seconds and sometimes turned a one-step job into a long screen-agent hunt.
+- **Planning is a race**: when a request does need planning, Needle 3 on the phone and the cloud AI start together and the first good plan wins; a slow network no longer holds back the phone. The cloud wait is 7 s instead of 9 s, and "screen timeout / brightness / lock…" no longer triggers a screenshot upload.
+- **News is a list**: top stories appear as numbered rows (headline, then the outlet), tap to open; only the first four are read out. The same list view is used under the answer card.
+- **Long answers read like text**: past a few lines the reply is smaller and left-aligned instead of a big centred block.

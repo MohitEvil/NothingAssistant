@@ -31,7 +31,7 @@ data class PendingConfirm(
 /** One web result shown under an answer: tap to open it. */
 data class WebSource(val title: String, val domain: String, val url: String, val snippet: String = "")
 
-data class LastAnswer(val question: String, val answer: String, val sources: List<WebSource> = emptyList(), val query: String? = null)
+data class LastAnswer(val question: String, val answer: String, val sources: List<WebSource> = emptyList(), val query: String? = null, val title: String? = null)
 
 data class UiState(
     val state: AssistantState = AssistantState.IDLE,

@@ -157,22 +157,32 @@ fun AssistantScreen(
                 Spacer(Modifier.height(14.dp))
 
                 if (ui.state == AssistantState.SPEAKING && ui.reply.isNotBlank()) {
-                    Column(
-                        Modifier
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        TypeText(
-                            ui.reply,
-                            color = palette.fg,
-                            fontSize = 18.sp,
-                            fontFamily = NFont.headline,
-                            lineHeight = 26.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    val listed = lastAnswer?.takeIf { it.title != null && it.sources.isNotEmpty() }
+                    if (listed != null) {
+                        // A list (news, results): shown as tidy rows, not as a wall of text.
+                        Text(listed.title ?: "", color = palette.muted, fontFamily = mono, fontSize = 10.sp, letterSpacing = 2.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(4.dp))
+                        StoryList(listed.sources, palette, maxHeight = 300.dp)
+                    } else {
+                        // Long answers read left to right in a smaller size; short ones stay big and centred.
+                        val long = ui.reply.length > 240
+                        Column(
+                            Modifier
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            TypeText(
+                                ui.reply,
+                                color = palette.fg,
+                                fontSize = if (long) 15.sp else 18.sp,
+                                fontFamily = NFont.headline,
+                                lineHeight = if (long) 23.sp else 26.sp,
+                                textAlign = if (long) TextAlign.Start else TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
-                    lastAnswer?.takeIf { it.sources.isNotEmpty() }?.let { a ->
+                    lastAnswer?.takeIf { it.sources.isNotEmpty() && it.title == null }?.let { a ->
                         Spacer(Modifier.height(10.dp))
                         Text(
                             "FROM THE WEB · " + a.sources.take(3).joinToString(" · ") { it.domain.uppercase() },

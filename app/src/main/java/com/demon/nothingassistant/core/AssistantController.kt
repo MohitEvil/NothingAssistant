@@ -28,6 +28,7 @@ import com.demon.nothingassistant.intent.Wrapup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -261,7 +262,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     fun repeatLast() {
         val a = lastAnswer.value ?: return
         stopEverything()
-        pendingSources = a.sources; pendingQuery = a.query
+        pendingSources = a.sources; pendingQuery = a.query; pendingTitle = a.title
         respond(a.question, a.answer)
     }
 
@@ -650,30 +651,34 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 if (c != null) { replayPattern = pat; AppLog.d("route", "skill"); return c }
             }
         }
-        // Tier 1 and 2: short, clear commands run instantly. With the AI on, anything longer goes to the AI first, because it understands
-        // context, mixed languages and speech-recognition slips far better than fixed patterns do.
+        // Tier 1 and 2: a command the fixed grammar already understands runs at once, whatever its length. It is exact, free and instant;
+        // asking a model first only costs seconds (and a screenshot upload) and can turn a simple job into a guess.
         val vagueOpen = grammar is Command.OpenApp && (grammar.name.trim().split(Regex("\\s+")).size >= 3 || grammar.name.trim().startsWith("my ", true))
         val aiOn = brain.configured()
         val wordCount = text.trim().split(Regex("\\s+")).size
-        if (known && grammar !is Command.Chain && grammar !is Command.Task && !vagueOpen && (!aiOn || wordCount <= 5)) { AppLog.d("route", "tier1/2 ${grammar.javaClass.simpleName}"); return grammar }
+        if (known && grammar !is Command.Chain && grammar !is Command.Task && !vagueOpen && (!aiOn || wordCount <= 14)) { AppLog.d("route", "tier1/2 ${grammar.javaClass.simpleName}"); return grammar }
 
-        suspend fun cloudPlan(): Command? {
+        // Anything else needs planning. Needle 3 (on the phone) and the cloud AI start together and the first good plan wins,
+        // so a slow network never holds back what the phone can already work out.
+        class Planned(val command: Command, val raw: org.json.JSONArray?)
+        suspend fun cloudPlan(): Planned? {
             if (!aiOn) return null
-            transition(AssistantState.THINKING, "Thinking…", text)
-            // Wait at most 9 seconds for the cloud plan; a slow answer is worse than the instant on-phone plan.
-            val c = runCatching { kotlinx.coroutines.withTimeoutOrNull(9_000L) { planner.cloud(text, history.recent()) } }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command) }
-            if (c != null) { AppLog.d("route", "cloud"); pendingLearn = text to c.raw; return c.command }
-            return null
+            val c = runCatching { kotlinx.coroutines.withTimeoutOrNull(7_000L) { planner.cloud(text, history.recent()) } }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command) } ?: return null
+            AppLog.d("route", "cloud"); return Planned(c.command, c.raw)
         }
-        suspend fun needlePlan(): Command? {
+        suspend fun needlePlan(): Planned? {
             val n = runCatching { planner.needle(text) }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command).also { ok -> if (!ok) AppLog.d("route", "needle plan rejected: not backed by the words said") } } ?: return null
             val better = !known || n.confidence >= 0.8 || stepCount(n.command) > stepCount(grammar)
             if (!better) return null
-            AppLog.d("route", "needle"); pendingLearn = text to n.raw; return n.command
+            AppLog.d("route", "needle"); return Planned(n.command, n.raw)
         }
-        // Online with an AI: the AI plans first and Needle 3 (on the phone) is the fallback. Offline or without an AI: Needle first, as before.
-        if (aiOn) { cloudPlan()?.let { return it }; needlePlan()?.let { return it } }
-        else needlePlan()?.let { return it }
+        if (aiOn) transition(AssistantState.THINKING, "Working it out…", text)
+        // Own scope, so a native Needle call that cannot be interrupted never holds back a cloud plan that already won.
+        val n = scope.async { needlePlan() }
+        val c = scope.async { cloudPlan() }
+        val first = kotlinx.coroutines.selects.select<Planned?> { n.onAwait { it }; c.onAwait { it } }
+        val won: Planned? = if (first != null) { n.cancel(); c.cancel(); first } else n.await() ?: c.await()
+        if (won != null) { pendingLearn = text to won.raw; return won.command }
         if (known) { AppLog.d("route", "grammar"); return grammar }
         return null
     }
@@ -722,6 +727,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     private suspend fun execute(cmd: Command, text: String) {
         if (cmd is Command.Search && !cmd.inBrowser) { readWeb(text, cmd.query); return }
+        if (cmd is Command.News) { readNews(text, cmd.topic); return }
         if (cmd is Command.Summarize && !Regex("^(?:message|sms|text)", RegexOption.IGNORE_CASE).containsMatchIn(cmd.what)) { summarizeScreen(text); return }
         haptics.lightTap()
         if (actions.isSlow(cmd)) transition(AssistantState.EXECUTING, cmd.describe(), text)
@@ -870,7 +876,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
             // Fresh facts from the web, boiled down to a few sentences, so the AI answers from them instead of guessing.
             val factual = question || Regex("^(?:who|what|when|where|which|how (?:many|much|old|far|tall|long)|is|are|does|did|was|were)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
             val ref = if (kbRef != null) kbRef else if (factual && t.split(Regex("\\s+")).size >= 3)
-                runCatching { kotlinx.coroutines.withTimeoutOrNull(3500) { com.demon.nothingassistant.action.WebInfo.answer(text, history.lastChatQuestion()) } }.getOrNull() else null
+                runCatching { kotlinx.coroutines.withTimeoutOrNull(2500) { com.demon.nothingassistant.action.WebInfo.answer(text, history.lastChatQuestion()) } }.getOrNull() else null
             val chatty = "You are a warm, friendly voice assistant on the user's phone. Reply like a person in one or two short sentences, match the user's tone and language, no markdown, no lectures. For casual talk just chat naturally."
             val sys = if (casual) chatty else if (ref != null) "You are a voice assistant. Answer in at most two short sentences, no markdown. Use this web summary if it helps and say nothing about it being a summary: $ref" else null
             val reply = brain.ask(com.demon.nothingassistant.ai.Summarizer.compactHistory(history.recent()), text, sys).getOrNull()
@@ -906,6 +912,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
     /** Result list and search words that go with the next answer shown (a web search). */
     private var pendingSources: List<com.demon.nothingassistant.core.WebSource> = emptyList()
     private var pendingQuery: String? = null
+    private var pendingTitle: String? = null
     /** The last answer was a web read with sources on screen: leave the screen to be read instead of opening the mic. */
     private var lastWasWeb = false
 
@@ -994,6 +1001,24 @@ class AssistantController(private val context: Context, val settings: Settings) 
     private fun verbOrdinal(n: Int) = listOf("first", "second", "third", "fourth", "fifth").getOrElse(n - 1) { "first" }
     private var webQuery: String? = null
 
+    /** The news as a tidy list on screen (tap a story to open it); only the first few are read out. */
+    private suspend fun readNews(text: String, topic: String) {
+        haptics.lightTap()
+        transition(AssistantState.THINKING, "Getting the news…", text)
+        val items = com.demon.nothingassistant.action.WebInfo.newsItems(topic)
+        if (items == null) { fail("I couldn't reach the news right now. Check your internet and try again.", text); return }
+        if (items.isEmpty()) { fail(if (topic.isBlank()) "I couldn't find any headlines right now." else "I couldn't find any news about $topic.", text); return }
+        val spoken = (if (topic.isBlank()) "Here are the top stories. " else "Here's the latest on $topic. ") +
+            items.take(4).mapIndexed { i, h -> listOf("First", "Second", "Third", "Fourth")[i] + ", " + h.title.trimEnd('.') + (if (h.source.isNotEmpty()) ", from ${h.source}." else ".") }.joinToString(" ") +
+            if (items.size > 4) " The rest are on screen." else ""
+        val list = items.map { com.demon.nothingassistant.core.WebSource(it.title, it.source.ifBlank { "news" }, it.link) }
+        webSources = list; webQuery = null
+        history.addPair(text, spoken, "chat")
+        pendingSources = list; pendingTitle = if (topic.isBlank()) "TOP STORIES" else "NEWS · " + topic.uppercase().take(24)
+        if (settings.memoryOn) com.demon.nothingassistant.ai.Mem.noteUse(text, topic = topic)
+        respond(text, spoken)
+    }
+
     /** "Summarize this screen": said the way a person would, not a list of the words on it. */
     private suspend fun summarizeScreen(text: String) {
         haptics.lightTap()
@@ -1022,10 +1047,10 @@ class AssistantController(private val context: Context, val settings: Settings) 
         val reply = com.demon.nothingassistant.ai.TextClean.decode(rawReply)
         val token = ++flow
         lastQ = text; lastReply = reply
-        lastAnswer.value = LastAnswer(text, reply, pendingSources, pendingQuery)
+        lastAnswer.value = LastAnswer(text, reply, pendingSources, pendingQuery, pendingTitle)
         lastWasWeb = pendingSources.isNotEmpty()
         lastShown = reply
-        pendingSources = emptyList(); pendingQuery = null
+        pendingSources = emptyList(); pendingQuery = null; pendingTitle = null
         transition(AssistantState.SPEAKING, "", text, reply = reply)
         haptics.veryLightTap()
         say(reply) { if (token == flow) afterReply() }

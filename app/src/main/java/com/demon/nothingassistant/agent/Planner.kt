@@ -47,6 +47,9 @@ class Planner(private val context: Context, private val brain: Brain) {
 
     private val screenish = Regex("\\b(screen|this|that|here|button|tap|click|press|scroll|type|fill|select|reply|translate|summari[sz]e|read|these|those|above|below|it)\\b", RegexOption.IGNORE_CASE)
 
+    /** "screen timeout", "screen brightness"…: the word screen names a setting here, so no screenshot is needed. */
+    private val screenSetting = Regex("\\bscreen (?:timeout|time out|brightness|rotation|lock|off|sleep|resolution|refresh|saver|recorder?|record|mode)\\b", RegexOption.IGNORE_CASE)
+
     suspend fun cloud(text: String, history: List<Turn>): Plan? {
         if (!brain.configured()) return null
         val now = SimpleDateFormat("EEE d MMM yyyy, HH:mm", Locale.US).format(Date())
@@ -61,7 +64,7 @@ class Planner(private val context: Context, private val brain: Brain) {
             "if the user is only chatting or asking a question to be answered, reply {\"calls\":[]}. Never invent tools.\n" +
             "Now: $now.\n${screenContext()}\nPhone state: ${com.demon.nothingassistant.action.Blackboard.header()}\nTools:\n" + Tools.promptList()
         val compact = com.demon.nothingassistant.ai.Summarizer.compactHistory(history)
-        val img = if (vision() && screenish.containsMatchIn(text)) NothingAccess.instance?.let { runCatching { com.demon.nothingassistant.access.Ocr.screenJpeg(it) }.getOrNull() } else null
+        val img = if (vision() && screenish.containsMatchIn(text) && !screenSetting.containsMatchIn(text)) NothingAccess.instance?.let { runCatching { com.demon.nothingassistant.access.Ocr.screenJpeg(it) }.getOrNull() } else null
         val reply = (if (img != null) brain.ask(compact, text, system, img, fast = true).getOrNull() else null)
             ?: brain.ask(compact, text, system, fast = true).getOrNull() ?: return null
         val json = reply.substringAfter('{', "").let { if (it.isEmpty()) null else "{" + it.substringBeforeLast('}') + "}" } ?: return null

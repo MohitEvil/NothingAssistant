@@ -32,7 +32,7 @@ object WebInfo {
         .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
         .replace(Regex("<[^>]+>"), " ").let { com.demon.nothingassistant.ai.TextClean.decode(it) }
 
-    class Headline(val title: String, val source: String)
+    class Headline(val title: String, val source: String, val link: String = "")
 
     private fun feed(url: String): List<Headline> {
         val xml = get(url, 7000)
@@ -43,7 +43,8 @@ object WebInfo {
             var source = Regex("<source[^>]*>(.*?)</source>", RegexOption.DOT_MATCHES_ALL).find(item)?.groupValues?.get(1)?.let(::unescape).orEmpty()
             if (source.isNotEmpty() && title.endsWith(" - $source")) title = title.removeSuffix(" - $source")
             else if (source.isEmpty() && title.contains(" - ")) { source = title.substringAfterLast(" - "); title = title.substringBeforeLast(" - ") }
-            out.add(Headline(title.trim(), source.trim()))
+            val link = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(item)?.groupValues?.get(1)?.trim().orEmpty()
+            out.add(Headline(title.trim(), source.trim(), link))
         }
         return out
     }
@@ -61,6 +62,14 @@ object WebInfo {
             if (out.size >= n) break
         }
         return out
+    }
+
+    /** The distinct top stories for [topic] (the front page when blank), or null when the news can't be reached. */
+    suspend fun newsItems(topic: String, count: Int = 10): List<Headline>? = withContext(Dispatchers.IO) {
+        val region = "hl=en-IN&gl=IN&ceid=IN:en"
+        val url = if (topic.isBlank()) "https://news.google.com/rss?$region"
+        else "https://news.google.com/rss/search?q=${URLEncoder.encode(topic, "UTF-8")}&$region"
+        runCatching { distinct(feed(url), count) }.getOrNull()
     }
 
     /** A spoken briefing of up to [count] headlines, about [topic] when given. */
