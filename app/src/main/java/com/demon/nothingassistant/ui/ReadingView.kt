@@ -48,23 +48,24 @@ object ReplyBlocks {
         // "Here are the headlines. 1. A. 2. B." on one line becomes a numbered list.
         if (!t.contains('\n') && Regex("(?:^|\\s)1[.)]\\s").containsMatchIn(t) && Regex("\\s2[.)]\\s").containsMatchIn(t)) t = inlineNumbers.replace(t, "\n")
         val out = ArrayList<Block>()
-        for (line0 in t.split('\n')) {
-            val line = line0.trim()
-            if (line.isEmpty()) continue
-            mdHeading.find(line)?.let { out.add(Block.Heading(strip(it.groupValues[1]).trimEnd(':'))); continue }
-            boldLine.find(line)?.let { out.add(Block.Heading(strip(it.groupValues[1]).trimEnd(':'))); continue }
-            bullet.find(line)?.let { m -> val s = strip(m.groupValues[1]); val l = lead.find(s); out.add(if (l != null) Block.Bullet(l.groupValues[1], l.groupValues[2]) else Block.Bullet("", s)); continue }
-            numbered.find(line)?.let { m -> val s = strip(m.groupValues[2]); val l = lead.find(s); out.add(if (l != null) Block.Numbered(m.groupValues[1].toInt(), l.groupValues[1], l.groupValues[2]) else Block.Numbered(m.groupValues[1].toInt(), "", s)); continue }
+        for (line0 in t.split('\n')) addLine(line0.trim(), out)
+        return out
+    }
+
+    private fun addLine(line: String, out: MutableList<Block>) {
+        if (line.isEmpty()) return
+            mdHeading.find(line)?.let { out.add(Block.Heading(strip(it.groupValues[1]).trimEnd(':'))) ; return }
+            boldLine.find(line)?.let { out.add(Block.Heading(strip(it.groupValues[1]).trimEnd(':'))) ; return }
+            bullet.find(line)?.let { m -> val s = strip(m.groupValues[1]); val l = lead.find(s); out.add(if (l != null) Block.Bullet(l.groupValues[1], l.groupValues[2]) else Block.Bullet("", s)) ; return }
+            numbered.find(line)?.let { m -> val s = strip(m.groupValues[2]); val l = lead.find(s); out.add(if (l != null) Block.Numbered(m.groupValues[1].toInt(), l.groupValues[1], l.groupValues[2]) else Block.Numbered(m.groupValues[1].toInt(), "", s)) ; return }
             val s = strip(line)
-            if (s.endsWith(":") && s.length <= 70 && !s.contains(". ")) { out.add(Block.Heading(s.trimEnd(':'))); continue }
+            if (s.endsWith(":") && s.length <= 70 && !s.contains(". ")) { out.add(Block.Heading(s.trimEnd(':'))) ; return }
             // A long paragraph is cut into short ones, two sentences each.
             val parts = s.split(sentenceEnd)
             if (s.length > 260 && parts.size >= 3) {
                 var i = 0
                 while (i < parts.size) { out.add(Block.Para(parts.subList(i, minOf(i + 2, parts.size)).joinToString(" "))); i += 2 }
             } else out.add(Block.Para(s))
-        }
-        return out
     }
 
     /** Whether an answer is long or shaped enough to deserve the reading layout instead of one big centred line. */
