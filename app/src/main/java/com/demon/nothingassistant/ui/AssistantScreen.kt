@@ -166,7 +166,8 @@ fun AssistantScreen(
                     } else {
                         // Long answers read left to right in a smaller size; short ones stay big and centred.
                         val long = ui.reply.length > 240
-                        Column(
+                        if (ReplyBlocks.worthReading(ui.reply)) ReadingView(ui.reply, palette, maxHeight = 300.dp)
+                        else Column(
                             Modifier
                                 .heightIn(max = 260.dp)
                                 .verticalScroll(rememberScrollState())

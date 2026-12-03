@@ -331,3 +331,10 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - **Planning is a race**: when a request does need planning, Needle 3 on the phone and the cloud AI start together and the first good plan wins; a slow network no longer holds back the phone. The cloud wait is 7 s instead of 9 s, and "screen timeout / brightness / lock…" no longer triggers a screenshot upload.
 - **News is a list**: top stories appear as numbered rows (headline, then the outlet), tap to open; only the first four are read out. The same list view is used under the answer card.
 - **Long answers read like text**: past a few lines the reply is smaller and left-aligned instead of a big centred block.
+
+## Round 25 — readable answers, window stays open, cleaner voice
+- The panel no longer closes while the assistant is still speaking. It waits for the voice to finish (up to 4 min), then stays open to read: 1 min for web answers and lists, longer replies scale with their length.
+- New reading layout (`ReadingView`): long answers become headings, bullet points, numbered points (01, 02…) and short paragraphs, left-aligned. "Title: description" points get the title first. Used in the overlay panel, the main screen and the answer card.
+- The overlay panel now shows news and result lists as tidy rows with the outlet as a label, plus a "FROM …" line under web answers.
+- Voice: every engine now gets cleaned text (no markdown or symbols) with a pause between lines. News is read as "First: headline. Reported by Outlet."
+- Retired wake files are shipped as empty stubs so an upload over an old repo can't break the build.

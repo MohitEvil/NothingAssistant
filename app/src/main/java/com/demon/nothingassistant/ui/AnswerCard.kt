@@ -113,7 +113,8 @@ fun AnswerCard(
         Spacer(Modifier.height(8.dp))
         if (answer.title != null && answer.sources.isNotEmpty()) StoryList(answer.sources, palette, maxHeight = 360.dp)
         else Column(Modifier.heightIn(max = if (answer.sources.isEmpty()) 170.dp else 300.dp).verticalScroll(rememberScrollState())) {
-            Text(answer.answer, color = palette.fg, fontFamily = NFont.headline, fontSize = 16.sp, lineHeight = 22.sp)
+            if (ReplyBlocks.worthReading(answer.answer)) ReadingView(answer.answer, palette, maxHeight = 260.dp)
+            else Text(answer.answer, color = palette.fg, fontFamily = NFont.headline, fontSize = 16.sp, lineHeight = 22.sp)
             if (answer.sources.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 Text("FROM THE WEB", color = palette.muted, fontFamily = NFont.label, fontSize = 10.sp, letterSpacing = 2.sp)

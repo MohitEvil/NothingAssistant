@@ -31,6 +31,8 @@ object TextClean {
 
     fun forSpeech(s: String): String {
         val t = forDisplay(s)
+            .replace(Regex("(?<![.!?:;,])[ \\t]*\\n+[ \\t]*"), ". ") // a pause between lines, bullets and headlines
+            .replace(Regex("(?<=[.!?:;,])[ \\t]*\\n+[ \\t]*"), " ")
             .replace(url, "link")
             .filter { !it.isSurrogate() && Character.getType(it) != Character.OTHER_SYMBOL.toInt() }
         return t.replace(spaces, " ").trim()

@@ -44,7 +44,8 @@ fun PanelScreen(
     onConfirm: () -> Unit,
     onDismissConfirm: () -> Unit,
     onExpand: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    answer: com.demon.nothingassistant.core.LastAnswer? = null
 ) {
     val fps = targetFps(ui.state, perf)
     val clock = rememberGlyphClock(fps)
@@ -112,18 +113,29 @@ fun PanelScreen(
                         onConfirm = onConfirm,
                         onDismiss = onDismissConfirm
                     )
-                    ui.state == AssistantState.SPEAKING && ui.reply.isNotBlank() -> Column(
-                        Modifier
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        TypeText(
-                            ui.reply,
-                            color = palette.fg,
-                            fontSize = 16.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    ui.state == AssistantState.SPEAKING && ui.reply.isNotBlank() -> {
+                        val listed = answer?.takeIf { it.title != null && it.sources.isNotEmpty() }
+                        if (listed != null) {
+                            // News and result lists: tidy rows with the outlet as a label, not a wall of text.
+                            Text(listed.title ?: "", color = palette.muted, fontFamily = mono, fontSize = 10.sp, letterSpacing = 2.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(4.dp))
+                            StoryList(listed.sources, palette, maxHeight = 300.dp)
+                        } else if (ReplyBlocks.worthReading(ui.reply)) {
+                            ReadingView(ui.reply, palette, maxHeight = 300.dp)
+                            val src = answer?.sources.orEmpty()
+                            if (src.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                Text("FROM " + src.take(3).joinToString(" · ") { it.domain.removePrefix("www.").uppercase() }, color = palette.muted, fontFamily = mono, fontSize = 9.sp, letterSpacing = 1.5.sp, maxLines = 1)
+                            }
+                        } else Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                            TypeText(
+                                ui.reply,
+                                color = palette.fg,
+                                fontSize = 16.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                     ui.state == AssistantState.RECOGNIZING -> Text(
                         "“${ui.transcript}”",

@@ -1009,7 +1009,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (items == null) { fail("I couldn't reach the news right now. Check your internet and try again.", text); return }
         if (items.isEmpty()) { fail(if (topic.isBlank()) "I couldn't find any headlines right now." else "I couldn't find any news about $topic.", text); return }
         val spoken = (if (topic.isBlank()) "Here are the top stories. " else "Here's the latest on $topic. ") +
-            items.take(4).mapIndexed { i, h -> listOf("First", "Second", "Third", "Fourth")[i] + ", " + h.title.trimEnd('.') + (if (h.source.isNotEmpty()) ", from ${h.source}." else ".") }.joinToString(" ") +
+            items.take(4).mapIndexed { i, h -> listOf("First", "Second", "Third", "Fourth")[i] + ": " + h.title.substringBeforeLast(" - ").trimEnd('.') + "." + (if (h.source.isNotEmpty()) " Reported by ${h.source}." else "") }.joinToString(" ") +
             if (items.size > 4) " The rest are on screen." else ""
         val list = items.map { com.demon.nothingassistant.core.WebSource(it.title, it.source.ifBlank { "news" }, it.link) }
         webSources = list; webQuery = null
@@ -1064,8 +1064,15 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 beginListening(Mode.FOLLOWUP)
             }
         } else {
+            // Keep the window up long enough to read: lists and web answers stay a minute, long replies scale with their length.
+            val n = lastReply.length
+            val hold = when {
+                lastWasWeb -> 60_000L
+                n > 180 -> (n * 20L).coerceIn(6_000L, 40_000L)
+                else -> 600L
+            }
             resetJob = scope.launch {
-                delay(600)
+                delay(hold)
                 if (_ui.value.state == AssistantState.SPEAKING) transition(AssistantState.IDLE, "", "")
             }
         }
@@ -1417,7 +1424,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         resetJob = scope.launch {
             delay(ms)
             var waited = 0L
-            while (voice.isSpeaking && waited < 6000) { // let a spoken status finish
+            while (voice.isSpeaking && waited < 240_000) { // let a spoken status finish, however long it is
                 delay(150)
                 waited += 150
             }

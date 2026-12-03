@@ -209,7 +209,8 @@ class PanelActivity : ComponentActivity() {
             onClose = {
                 controller.cancel()
                 finish()
-            }
+            },
+            answer = controller.lastAnswer.value
         )
     }
 }

@@ -139,7 +139,8 @@ class VoiceHub(private val context: Context, private val settings: Settings) : V
         if (wait > 80) main.postDelayed({ if (g == speakGen) speakNow(raw, onStart, onDone) }, wait) else speakNow(raw, onStart, onDone)
     }
 
-    private fun speakNow(raw: String, onStart: () -> Unit, onDone: () -> Unit) {
+    private fun speakNow(raw0: String, onStart: () -> Unit, onDone: () -> Unit) {
+        val raw = com.demon.nothingassistant.ai.TextClean.forSpeech(raw0).ifBlank { raw0 }
         Cue.unhush(context)
         if (cloud.configured()) {
             system.stop()
