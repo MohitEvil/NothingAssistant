@@ -128,6 +128,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     private var workJob: Job? = null
     private var resetJob: Job? = null
+    private var panelHidden = false
+    private var panelHideJob: Job? = null
     private var speakJob: Job? = null
 
     /** Bumped whenever a new flow starts, so late callbacks from an older flow are ignored. */
@@ -644,6 +646,12 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (chatty.containsMatchIn(text.trim()) && !known) return null
         pendingLearn = null
         replayPattern = null
+        // "Open pin media player settings", "where is private DNS": the settings map knows the way, so no planning and no waiting.
+        run {
+            val navable = grammar is Command.Unknown || grammar is Command.Task || grammar is Command.Search || grammar is Command.Find ||
+                (grammar is Command.OpenApp && Regex("\\b(?:settings?|options?|page|menu)$", RegexOption.IGNORE_CASE).containsMatchIn(text.trim().trimEnd('.', '!', '?')))
+            if (navable) com.demon.nothingassistant.action.SettingsMap.navGoal(text)?.let { m -> AppLog.d("route", "settings map: ${m.entry.crumbs}"); return Command.Task(text) }
+        }
         // A plan that worked before for this very sentence: replay it, offline, with no model.
         if (!known || grammar is Command.Chain) {
             com.demon.nothingassistant.agent.Skills.find(text)?.let { (pat, calls) ->
@@ -1463,8 +1471,24 @@ class AssistantController(private val context: Context, val settings: Settings) 
         micOpen: Boolean = false
     ) {
         // The small blob stays on screen for the whole of a task, so it can always be stopped or changed.
-        if (state == AssistantState.EXECUTING) com.demon.nothingassistant.service.TaskBlob.show(context, status.ifBlank { "Working…" })
-        else com.demon.nothingassistant.service.TaskBlob.hide()
+        if (state == AssistantState.EXECUTING) {
+            com.demon.nothingassistant.service.TaskBlob.show(context, status.ifBlank { "Working…" })
+            // While a job runs through other screens the big window steps aside: the bubble and its live caption show the work.
+            if (!panelHidden && PanelActivity.visible && panelHideJob?.isActive != true) {
+                panelHideJob = scope.launch {
+                    delay(900)
+                    if (_ui.value.state == AssistantState.EXECUTING && PanelActivity.visible && PanelActivity.hide()) panelHidden = true
+                }
+            }
+        } else {
+            com.demon.nothingassistant.service.TaskBlob.hide()
+            panelHideJob?.cancel()
+            if (panelHidden) {
+                panelHidden = false
+                // The job is over: the window comes back with the result so it can be read.
+                if (state != AssistantState.IDLE && !MainActivity.resumed) scope.launch { delay(200); if (!PanelActivity.visible) PanelActivity.show(context) }
+            }
+        }
         if (state == AssistantState.IDLE) { inSession = false; sessionBlank = 0; if (liveOn.value) livePause.value = true }
         if (liveOn.value) {
             when (state) {

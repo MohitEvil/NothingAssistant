@@ -34,6 +34,8 @@ object TaskBlob {
     private var wm: WindowManager? = null
     private var lp: WindowManager.LayoutParams? = null
     private var appCtx: Context? = null
+    private var cap: android.widget.TextView? = null
+    private var capLp: WindowManager.LayoutParams? = null
 
     /** Wired by the controller. */
     @Volatile var onStop: () -> Unit = {}
@@ -45,7 +47,7 @@ object TaskBlob {
     fun show(ctx: Context, label: String) {
         main.post {
             appCtx = ctx.applicationContext
-            view?.let { it.label = label; it.invalidate(); return@post }
+            view?.let { it.label = label; it.invalidate(); setCaption(label); return@post }
             val svc = NothingAccess.instance
             val base: Context = svc ?: ctx.applicationContext
             val type = if (svc != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -68,11 +70,64 @@ object TaskBlob {
                 manager.addView(v, p)
                 wm = manager; lp = p; view = v
                 v.begin()
+                addCaption(base, manager, d, label)
             }
         }
     }
 
-    fun update(label: String) { main.post { view?.let { it.label = label } } }
+    fun update(label: String) { main.post { view?.let { it.label = label }; setCaption(label) } }
+
+    /** A small live caption under (or over) the bubble: what the assistant is doing right now. It never takes touches. */
+    private fun addCaption(base: Context, manager: WindowManager, d: Float, label: String) {
+        val type = lp?.type ?: return
+        val t = android.widget.TextView(base)
+        t.setTextColor(Color.WHITE)
+        t.textSize = 12f
+        t.typeface = com.demon.nothingassistant.ui.NFont.native
+        t.maxLines = 2
+        t.ellipsize = android.text.TextUtils.TruncateAt.END
+        t.maxWidth = (230 * d).toInt()
+        t.gravity = Gravity.CENTER
+        t.setPadding((12 * d).toInt(), (7 * d).toInt(), (12 * d).toInt(), (7 * d).toInt())
+        t.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0xE6000000.toInt()); cornerRadius = 16 * d; setStroke((1 * d).toInt().coerceAtLeast(1), 0x55FFFFFF)
+        }
+        t.text = label
+        val p = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        p.gravity = Gravity.TOP or Gravity.START
+        runCatching { manager.addView(t, p); cap = t; capLp = p; place() }
+    }
+
+    private fun setCaption(label: String) {
+        val t = cap ?: return
+        if (t.text.toString() == label) return
+        t.text = label
+        t.post { place() }
+    }
+
+    /** Puts the caption just below the bubble (above it near the bottom), kept inside the screen. */
+    private fun place() {
+        val t = cap ?: return
+        val p = capLp ?: return
+        val b = lp ?: return
+        val v = view ?: return
+        val m = v.resources.displayMetrics
+        val d = v.d
+        t.measure(View.MeasureSpec.makeMeasureSpec(m.widthPixels - (16 * d).toInt(), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED)
+        val cw = t.measuredWidth; val ch = t.measuredHeight
+        val lo = (8 * d).toInt()
+        p.x = (b.x + v.width / 2 - cw / 2).coerceIn(lo, (m.widthPixels - cw - lo).coerceAtLeast(lo))
+        val below = b.y + v.height + (6 * d).toInt()
+        p.y = if (below + ch < m.heightPixels - (48 * d).toInt()) below else (b.y - ch - 6 * d).toInt().coerceAtLeast(0)
+        runCatching { wm?.updateViewLayout(t, p) }
+    }
+
+    /** Called when the bubble moves (dragged or stepping aside). */
+    fun follow() { main.post { place() } }
 
     fun hide() {
         main.post {
@@ -80,15 +135,17 @@ object TaskBlob {
             view = null
             v.end()
             runCatching { wm?.removeView(v) }
+            cap?.let { c -> runCatching { wm?.removeView(c) } }
+            cap = null; capLp = null
         }
     }
 
     /** Runs [block] with the blob invisible (so it never appears in a screenshot or is read as text on screen). */
     suspend fun <T> hidden(block: suspend () -> T): T {
         val v = view ?: return block()
-        withContext(Dispatchers.Main) { v.alpha = 0f }
+        withContext(Dispatchers.Main) { v.alpha = 0f; cap?.alpha = 0f }
         delay(70)
-        try { return block() } finally { withContext(Dispatchers.Main) { v.alpha = 1f } }
+        try { return block() } finally { withContext(Dispatchers.Main) { v.alpha = 1f; cap?.alpha = 1f } }
     }
 
     /** If a tap or swipe is about to land where the blob is, move the blob to the other end of the screen. */
@@ -101,6 +158,7 @@ object TaskBlob {
         main.post {
             p.y = if (y < h / 2f) (h * 0.78f).toInt() else (h * 0.14f).toInt()
             runCatching { wm?.updateViewLayout(v, p) }
+            place()
         }
         return true
     }
@@ -163,6 +221,7 @@ object TaskBlob {
                         p.x = (startX + dx).toInt().coerceIn(0, m.widthPixels - width)
                         p.y = (startY + dy).toInt().coerceIn(0, m.heightPixels - height)
                         runCatching { wm?.updateViewLayout(this, p) }
+                        follow()
                     }
                 }
                 MotionEvent.ACTION_UP -> {

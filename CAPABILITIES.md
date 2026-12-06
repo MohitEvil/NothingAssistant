@@ -338,3 +338,11 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - The overlay panel now shows news and result lists as tidy rows with the outlet as a label, plus a "FROM …" line under web answers.
 - Voice: every engine now gets cleaned text (no markdown or symbols) with a pause between lines. News is read as "First: headline. Reported by Outlet."
 - Retired wake files are shipped as empty stubs so an upload over an old repo can't break the build.
+
+## Round 26 — settings map, device-aware AI, live bubble
+- **Settings map** (`action/SettingsMap.kt`): 270 Settings entries for Android 16 / Nothing OS with the names people use (Network, Connected devices, Apps and special access, Notifications, Battery, Sound incl. "Pin media player", Display, Wallpaper, Accessibility, Security & privacy, Location, Safety, Accounts, Digital Wellbeing, System incl. Developer options, About phone). Controls (switches, choices) are brought into view, never pressed, unless you ask to change them.
+- **"Open <setting>" has no AI wait any more.** The controller recognises a settings request and the agent follows the map: open the nearest page by intent, tap down the labels, and if this phone words a menu differently, fall back to Settings' own search and tap the result. Only if that fails does the AI take over, and it is handed the likely routes.
+- **Device-aware AI:** every AI call now carries the phone name, model, Nothing OS, Android version/API and build (`ai/DeviceInfo.kt`), so paths, menu names and shell commands are for this device.
+- **Live progress:** while a job runs through other screens the big window steps aside, and the bubble shows a live caption ("2 · Tapping Sound & vibration…", "Thinking about the next step…"). The window returns with the result.
+- **Honest endings:** a job that can't finish says so plainly and says where it got to, instead of reading out raw step ids. Time cap 150 s, 22 steps.
+- Fixed: the agent's `intent` action never worked (the action name and the intent name shared one key); it now uses `intent_action`.

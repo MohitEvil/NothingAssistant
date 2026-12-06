@@ -79,7 +79,7 @@ class AiAgent(
     }
 
     private fun system(): String =
-        "You are the agent inside a voice assistant on an Android phone (Nothing OS, India). You complete the user's goal by operating the phone one step at a time. " +
+        "You are the agent inside a voice assistant on an Android phone: ${com.demon.nothingassistant.ai.DeviceInfo.name}, ${com.demon.nothingassistant.ai.DeviceInfo.android}, Nothing OS, India. You complete the user's goal by operating the phone one step at a time. " +
             "Each turn you get GOAL, HISTORY (what you did and what happened) and the current SCREEN as a numbered list of elements, and usually a screenshot. " +
             "Think about where the thing the user wants lives, then choose ONE action. Reply with ONLY a JSON object: " +
             "{\"thought\":\"one short line\",\"action\":\"...\", ...arguments}. Be quick: keep thought under 12 words. " +
@@ -96,13 +96,13 @@ class AiAgent(
             "open_app {name}\n" +
             "open_settings {page} - open a Settings page by name, e.g. \"wifi\", \"default apps\", \"battery\", \"accessibility\"\n" +
             "settings_search {query} - open Settings and type the query into its search box (use when you don't know where an option is)\n" +
-            "intent {action, uri?, package?} - start any Android intent, e.g. android.settings.* pages or ACTION_VIEW links\n" +
+            "intent {intent_action, uri?, package?} - start any Android intent, e.g. {\"action\":\"intent\",\"intent_action\":\"android.settings.SOUND_SETTINGS\"}; intent_action is the Android action string\n" +
             "shell {command} - run a shell command with system access (Shizuku/root). Risky commands are confirmed with the user automatically.\n" +
             "wait {seconds} - up to 8\n" +
             "answer {text} - the goal was a question about the screen: say the answer and finish\n" +
             "done {summary} - the goal is complete (one short spoken sentence, in the user's language)\n" +
             "fail {reason} - it can't be done (one short spoken sentence)\n" +
-            "Rules: prefer direct routes (open_settings, intent, shell, open_app) over long tapping. If an option is not where you expected, don't guess blindly: use settings_search or go back and look at the screen again. " +
+            "Rules: if the user message lists KNOWN SETTINGS ROUTES, follow the best one first (open its first page, then tap down the labels), and for an option that is a control just bring it into view unless asked to change it. Prefer direct routes (open_settings, intent, shell, open_app) over long tapping. If an option is not where you expected, don't guess blindly: use settings_search or go back and look at the screen again. " +
             "After a tap look at whether the screen changed as expected; if you are on the wrong screen, press back or take another route. Never repeat the same failing action more than twice. " +
             "Turning something on/off: first work out what the control is. A switch or checkbox in the row: tap the SWITCH itself (the element marked checkable), not the text. A row with no switch usually opens a page (the switch is inside) or a list/dialog (pick On/Off, Enable/Disable). A round or square option: tap the option. Settings use different names for the same thing (dark mode = dark theme, screen timeout = display timeout = sleep, hotspot = tethering), so match by meaning. Never say done until the screen shows the new state. If the user taps the floating blob the job is stopped; do not restart it. " +
             "Check results: for a switch, make sure its state ended up ON/OFF as wanted. Never press pay, buy, order, confirm-payment or send-money buttons; finish with done and tell the user what is left. " +
@@ -137,9 +137,70 @@ class AiAgent(
         else -> "Working on it…"
     }
 
+    private val trail = ArrayList<String>()
+    private var lastTitle = ""
+
+    private suspend fun settle(svc: NothingAccess) {
+        delay(220)
+        var after = svc.signature(); var waited = 0
+        while (waited < 1100) { delay(120); waited += 120; val s2 = svc.signature(); if (s2 == after) break; after = s2 }
+    }
+
+    private fun doneText(e: com.demon.nothingassistant.action.SettingsMap.Entry): String =
+        if (e.control && e.path.size > 1) "Here's ${e.name}, under ${e.path.dropLast(1).joinToString(" › ") { it.first() }}." else "Opened ${e.name}."
+
+    /**
+     * Follows the settings map with no AI: open the nearest page by intent, then tap down the labels. A control (switch, choice) is brought
+     * into view, not pressed. Null when it couldn't be followed, and the AI takes over with the map as a hint.
+     */
+    private suspend fun followRoute(m: com.demon.nothingassistant.action.SettingsMap.Match): ActionResult? {
+        val e = m.entry
+        AppLog.d("aiagent", "settings route: ${e.crumbs} (score ${m.score})")
+        com.demon.nothingassistant.service.WindowAnchor.hold(ctx, 60_000L)
+        progress("Opening Settings…")
+        val byIntent = e.action != null && e.depth > 0 && runCatching { ctx.startActivity(Intent(e.action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (!byIntent) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        delay(if (byIntent) 900L else 1100L)
+        trail += "opening Settings"
+        val from = if (byIntent) e.depth else 0
+        val rest = e.path.drop(from)
+        if (rest.isEmpty()) return ActionResult.Success(doneText(e))
+        val svc = NothingAccess.instance
+            ?: return ActionResult.Success("I opened " + (e.path.getOrNull(from - 1)?.first() ?: "Settings") + ". Screen control is off, so I can't go further. Look for " + rest.joinToString(" › ") { it.first() } + ".")
+        for ((i, alts) in rest.withIndex()) {
+            val last = i == rest.size - 1
+            progress(if (last && e.control) "Finding ${alts.first()}…" else "Opening ${alts.first()}…")
+            trail += (if (last && e.control) "finding " else "opening ") + alts.first()
+            val node = svc.scrollToFind(alts, 10) ?: return searchRoute(svc, e)
+            if (last && e.control) break
+            if (!svc.clickSure(node)) return searchRoute(svc, e)
+            settle(svc)
+        }
+        return ActionResult.Success(doneText(e))
+    }
+
+    /** The map's path didn't match this phone's menus: let Settings' own search find it. */
+    private suspend fun searchRoute(svc: NothingAccess, e: com.demon.nothingassistant.action.SettingsMap.Entry): ActionResult? {
+        progress("Searching Settings for ${e.name}…")
+        trail += "searching Settings for ${e.name}"
+        val o = JSONObject().put("action", "settings_search").put("query", e.name)
+        val r = perform(o, "settings_search", null, Seen("", emptyList(), "", "", 0), svc)
+        if (r.note.contains("no search box") || r.note.contains("couldn't")) return null
+        val seen = look(svc)
+        val hit = seen.els.filter { it.kind != "field" && !pay.containsMatchIn(it.label) }
+            .map { it to Targeting.score(e.name, it.label) }.filter { it.second >= 64 }.maxByOrNull { it.second }?.first ?: return null
+        val ok = if (hit.cand != null) svc.clickSure(hit.cand.node) else svc.tapAt(hit.x.toFloat(), hit.y.toFloat()).also { delay(300) }
+        if (!ok) return null
+        settle(svc)
+        return ActionResult.Success(doneText(e))
+    }
+
     suspend fun run(goalRaw: String): ActionResult {
         var goal = goalRaw.trim()
         Regex("^\\[ok:(.+?)]\\s*(.*)$", RegexOption.DOT_MATCHES_ALL).find(goal)?.let { approved += it.groupValues[1].lowercase(); goal = it.groupValues[2].trim() }
+        trail.clear(); lastTitle = ""
+        // A known Settings option: go straight there by the map. No AI, no waiting.
+        com.demon.nothingassistant.action.SettingsMap.navGoal(goal)?.let { m -> followRoute(m)?.let { return it } }
         val b = brain()
         if (b == null || !b.configured()) return ActionResult.Failure("To work through the screen I need the AI turned on. Kilo is free and needs no key: switch it on in AI settings.")
         val hist = ArrayList<String>()
@@ -151,13 +212,16 @@ class AiAgent(
         var lastChangedNot = false
 
         com.demon.nothingassistant.service.WindowAnchor.hold(ctx, 120_000L)
-        for (step in 1..26) {
-            if (System.currentTimeMillis() - started > 240_000) return ActionResult.Failure("I worked on it for a while and stopped. " + recap(hist))
+        val mapHint = com.demon.nothingassistant.action.SettingsMap.hints(goal)
+        for (step in 1..22) {
+            if (System.currentTimeMillis() - started > 150_000) return ActionResult.Failure("I worked on it for a while and stopped. " + recap(hist))
             val svc = NothingAccess.instance
+            progress(if (step == 1) "Reading the screen…" else "Thinking about the next step…")
             val now = look(svc)
+            lastTitle = now.title
             val needLook = step == 1 || now.els.size < 5 || lastChangedNot
             val img = if (!noImage && needLook && vision() && svc != null) runCatching { Ocr.screenJpeg(svc, 720) }.getOrNull() else null
-            val q = "GOAL: $goal\nHISTORY:\n" + (if (hist.isEmpty()) "(nothing yet)" else hist.takeLast(8).joinToString("\n")) + "\n\nSCREEN NOW:\n" + now.text + com.demon.nothingassistant.ai.Mem.systemBlock(goal)
+            val q = "GOAL: $goal\nHISTORY:\n" + (if (hist.isEmpty()) "(nothing yet)" else hist.takeLast(8).joinToString("\n")) + "\n\nSCREEN NOW:\n" + now.text + mapHint + com.demon.nothingassistant.ai.Mem.systemBlock(goal)
             var reply: String? = null
             var lastErr = ""
             for (attempt in 1..4) {
@@ -191,7 +255,8 @@ class AiAgent(
                 if (sameCount >= 2) { hist += "$step. ${describe(o)} -> REPEATED with no change. Use a different approach (scroll, settings_search, another element, back)."; if (sameCount >= 4) return ActionResult.Failure("I got stuck and stopped. " + recap(hist)); break }
 
                 val el = if (action == "tap" || action == "long_press") o.opt("id")?.toString()?.toIntOrNull()?.let { id -> here.els.firstOrNull { it.id == id } } else null
-                progress(friendly(o, el))
+                progress("$step · " + friendly(o, el))
+                trail += friendly(o, el).removeSuffix("…").replaceFirstChar { it.lowercase() }
 
                 when (action) {
                     "done" -> {
@@ -217,7 +282,7 @@ class AiAgent(
                 if (out.note.contains("failed") || out.note.contains("no element") || out.note.contains("not found") || lastChangedNot) break
             }
         }
-        return ActionResult.Success("I worked on it as far as I could. " + recap(hist))
+        return ActionResult.Failure("I couldn't finish that one. " + recap(hist))
     }
 
     private fun friendlyAiError(e: String): String = when {
@@ -230,7 +295,10 @@ class AiAgent(
         else -> "The AI didn't answer."
     }
 
-    private fun recap(h: List<String>) = if (h.isEmpty()) "" else "Last steps: " + h.takeLast(3).joinToString(" ") { it.substringAfter(". ").substringBefore(" ->") } + "."
+    private fun recap(h: List<String>): String {
+        if (trail.isEmpty()) return ""
+        return "I got as far as " + trail.takeLast(3).joinToString(", then ") + (if (lastTitle.isNotBlank()) ", and I'm on '$lastTitle' now." else ".")
+    }
 
     private class Out(val note: String, val terminal: ActionResult? = null)
 
@@ -321,8 +389,8 @@ class AiAgent(
                 return Out(if (ok) "typed '${o.optString("query")}' into the Settings search; results are listed" else "couldn't type into the search box")
             }
             "intent" -> {
-                val act = o.optString("action")
-                if (act.isBlank()) return Out("intent needs an action")
+                val act = o.optString("intent_action").ifBlank { o.optString("name") }.ifBlank { o.optString("intent") }
+                if (act.isBlank()) return Out("intent needs an intent_action")
                 val i = Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 o.optString("uri").takeIf { it.isNotBlank() }?.let { i.data = Uri.parse(it) }
                 o.optString("package").takeIf { it.isNotBlank() }?.let { i.setPackage(it) }
