@@ -79,12 +79,13 @@ object ControlIntents {
         if (has(l, "^(exit|leave|quit|close|kill|shut|get out|come out)( from| of)?( the| this| current| that| my)*( current)?( app| application| program| it| this| that)?( now)?$") ||
             has(l, "^(exit|close|quit|leave) (from )?(the )?(current|this) (app|application)$")) return Command.GlobalAction(GlobalKey.HOME)
         // Whole-phone actions
+        val shortEnough = l.trim().split(" ").size <= 6 // "control panel" inside a long sentence is talk, not a command
         val g = when {
             has(l, "^(go back|back|press back|navigate back|previous screen|go to previous( screen| page)?)$") -> GlobalKey.BACK
             has(l, "^(go home|home|go to home( screen)?|press home|show home screen|take me home|home screen)$") -> GlobalKey.HOME
             has(l, "^(recents?|recent apps|show recents?|show recent apps|open recents?|open recent apps|app switcher|switch apps)$") -> GlobalKey.RECENTS
-            has(l, "(pull down|drop down|open|show) (the )?(notification (shade|panel|bar|drawer)|status bar)|^(open|pull down) notifications?$") -> GlobalKey.NOTIFICATIONS
-            has(l, "quick (settings|panel|toggles|tiles)|control (center|panel)") -> GlobalKey.QUICK_SETTINGS
+            shortEnough && has(l, "(pull down|drop down|open|show) (the )?(notification (shade|panel|bar|drawer)|status bar)|^(open|pull down) notifications?$") -> GlobalKey.NOTIFICATIONS
+            shortEnough && has(l, "quick (settings|panel|toggles|tiles)|control (center|panel)") -> GlobalKey.QUICK_SETTINGS
             has(l, "\\b(screenshot|screen shot|screen capture)\\b") -> GlobalKey.SCREENSHOT
             has(l, "power (menu|options|dialog)|shut ?down menu|restart menu") -> GlobalKey.POWER_MENU
             has(l, "split screen|multi window") -> GlobalKey.SPLIT

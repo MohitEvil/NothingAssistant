@@ -346,3 +346,9 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - **Live progress:** while a job runs through other screens the big window steps aside, and the bubble shows a live caption ("2 · Tapping Sound & vibration…", "Thinking about the next step…"). The window returns with the result.
 - **Honest endings:** a job that can't finish says so plainly and says where it got to, instead of reading out raw step ids. Time cap 150 s, 22 steps.
 - Fixed: the agent's `intent` action never worked (the action name and the intent name shared one key); it now uses `intent_action`.
+
+## Round 27 — question or command, and a more human voice
+- **Question vs command** (`intent/Ask.kt`, no model, microseconds): "does CMF support a separate control panel?" no longer opens the control panel. A question never runs a phone action; it goes to the answer path (offline answers, web, AI if on). Read-only answers still work as before ("what time is it", "is Bluetooth on", "what's on my screen"). Polite requests are commands ("can you open…", "could you please…", "I want you to…"). "do not disturb", "how about some music" are not questions.
+- A question the grammar knows nothing about skips the planner and screen agent and is answered straight away, so questions got faster.
+- The loose "notification panel / control panel" matches now only fire on short sentences.
+- **More human, offline too** (`ai/Humanize.kt`): stock lines vary and never repeat back to back ("Opening X." / "Sure, opening X." / "On it…" / "Here's X."; "Done." / "All set." / "Sorted."), failures own up naturally ("Hmm, I couldn't find an app called X. Is it installed?"), and Hinglish requests get Hinglish replies in the voice's gender.

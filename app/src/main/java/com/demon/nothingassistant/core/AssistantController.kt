@@ -722,9 +722,12 @@ class AssistantController(private val context: Context, val settings: Settings) 
             if (resultCommand(text)) return@launch
             // "Do it again", "and Bluetooth too": built from what just worked.
             com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { execute(it, text); return@launch }
-            val grammar = bestParse(text)
+            val parsed = bestParse(text)
+            // A question never runs a phone action: "does CMF support a separate control panel?" is asked, not ordered.
+            val grammar = if (com.demon.nothingassistant.intent.Ask.distrust(text, parsed)) { AppLog.d("route", "question, not a command (${parsed.javaClass.simpleName} ignored)"); Command.Question(text) } else parsed
             if (grammar is Command.Question) { chat(text, question = true); return@launch }
-            val plan = route(text, grammar)
+            // A question the grammar knows nothing about goes straight to answering: no planner, no screen agent, no waiting.
+            val plan = if (com.demon.nothingassistant.intent.Ask.answerOnly(text, grammar)) null else route(text, grammar)
             when {
                 plan == null -> chat(text, question = false)
                 plan is Command.SendSms -> prepareSms(plan, text)
@@ -1324,7 +1327,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
         return words >= 18 || lastQ.trim().split(Regex("\\s+")).size >= 8
     }
 
-    private fun success(message: String, transcript: String, askMore: Boolean = false) {
+    private fun success(message0: String, transcript: String, askMore: Boolean = false) {
+        val message = com.demon.nothingassistant.ai.Humanize.success(message0, transcript) { voice.gender() }
         val token = ++flow
         transition(AssistantState.SUCCESS, message, transcript)
         haptics.success()
@@ -1350,7 +1354,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
     }
 
     /** Shows and speaks the reply, and starts the action (opening an app) the moment the voice begins, so the two line up. */
-    private fun successLaunching(message: String, transcript: String, launch: () -> Unit) {
+    private fun successLaunching(message0: String, transcript: String, launch: () -> Unit) {
+        val message = com.demon.nothingassistant.ai.Humanize.success(message0, transcript) { voice.gender() }
         flow++
         transition(AssistantState.SUCCESS, message, transcript)
         haptics.success()
@@ -1397,7 +1402,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
         }
     }
 
-    private fun fail(message: String, transcript: String = _ui.value.transcript, session: Boolean = false) {
+    private fun fail(message0: String, transcript: String = _ui.value.transcript, session: Boolean = false) {
+        val message = com.demon.nothingassistant.ai.Humanize.failure(message0, transcript) { voice.gender() }
         val token = ++flow
         transition(AssistantState.FAILURE, message, transcript)
         haptics.failure()
