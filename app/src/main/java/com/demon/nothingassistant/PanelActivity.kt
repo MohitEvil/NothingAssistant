@@ -39,6 +39,12 @@ class PanelActivity : ComponentActivity() {
 
     private var autoStart by mutableStateOf(true)
 
+    /** True once the person types or taps into the window: it then stays open like a chat until dismissed. */
+    private var chatMode by mutableStateOf(false)
+
+    /** True once an exchange has happened in this window, so the last answer stays on the card between turns. */
+    private var exchanged by mutableStateOf(false)
+
     /** True while we are handing the conversation to the full app, so leaving doesn't cancel it. */
     private var handOff = false
 
@@ -113,6 +119,8 @@ class PanelActivity : ComponentActivity() {
         setIntent(intent)
         if (routeToMain()) return
         autoStart = !intent.getBooleanExtra("quiet", false)
+        chatMode = false
+        exchanged = false
     }
 
     /** If the full app is already on screen, listen there instead of stacking the panel on top of it. */
@@ -175,9 +183,16 @@ class PanelActivity : ComponentActivity() {
         }
 
         // Close once the conversation is over (back to idle after having been active).
-        LaunchedEffect(ui.state) {
+        LaunchedEffect(ui.state, chatMode) {
             if (ui.state != AssistantState.IDLE) seenActive = true
-            else if (seenActive) { kotlinx.coroutines.delay(900); finish() } // a short pause between tasks must not close the window under a listening assistant
+            else if (seenActive && !chatMode) { kotlinx.coroutines.delay(900); finish() } // a short pause between tasks must not close the window under a listening assistant
+        }
+        LaunchedEffect(ui.state) {
+            when (ui.state) {
+                AssistantState.THINKING, AssistantState.EXECUTING, AssistantState.SPEAKING,
+                AssistantState.SUCCESS, AssistantState.FAILURE, AssistantState.CONFIRMING -> exchanged = true
+                else -> Unit
+            }
         }
 
         BackHandler {
@@ -210,7 +225,29 @@ class PanelActivity : ComponentActivity() {
                 controller.cancel()
                 finish()
             },
-            answer = controller.lastAnswer.value
+            answer = controller.lastAnswer.value,
+            history = exchanged,
+            onSubmit = { t ->
+                chatMode = true
+                controller.submitText(t)
+            },
+            onMic = {
+                chatMode = false
+                startOrAsk()
+            },
+            onStop = {
+                when (ui.state) {
+                    AssistantState.LISTENING, AssistantState.RECOGNIZING -> controller.onGlyphTap()
+                    else -> controller.cancel()
+                }
+            },
+            onSilence = controller::silenceVoice,
+            onReplay = controller::repeatLast,
+            onTyping = {
+                // Tapping the text box means typing: stop listening, and keep the window open.
+                chatMode = true
+                if (ui.state == AssistantState.LISTENING || ui.state == AssistantState.RECOGNIZING) controller.cancel()
+            }
         )
     }
 }

@@ -260,6 +260,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
         process(t)
     }
 
+    /** Stops the voice right now without touching the rest of the conversation. */
+    fun silenceVoice() { voice.stop() }
+
     /** Says the last answer again. */
     fun repeatLast() {
         val a = lastAnswer.value ?: return

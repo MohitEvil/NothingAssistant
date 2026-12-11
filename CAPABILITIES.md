@@ -359,3 +359,13 @@ From a real log: "set screen time how to 15 seconds" (a mishearing of "time out"
 - Plans from Needle or the cloud AI must be backed by words you said: a timer needs "timer/countdown", an alarm needs "alarm/wake", plus flashlight, volume, brightness, DND, rotation, reminder checks. Needle must now be at least 60% sure (was 45%).
 - Saved shortcuts are checked when saved and when replayed, and old wrong ones are removed at start-up. If you ask nearly the same thing again within 2.5 minutes, the shortcut behind the last attempt is dropped and not learned again for an hour.
 - The offline Q&A file (`app/src/main/assets/pybot_kb.json.gz`, 2.2 MB) was missing from the build in the log; it now fails quietly with a clear one-line note instead of a stack trace.
+
+## Round 29 — chat-style mini window
+- The small window is now a smoked-glass **chat card** above one rounded **input pill** (new `ui/ChatPanel.kt`; `PanelScreen` just hosts it).
+- Pill: mic button · "Ask anything…" text box · send button. While you speak it shows "Listening" (or the words as they are recognised) and the mic pulses with your voice; while the assistant works it becomes a spinner pill: "Thinking", then the live step ("Opening Settings…").
+- Send turns into a stop button during listening / thinking / working.
+- Card: grab handle (drag down to close), your words as a blue chip with a speaker button (silences the voice), the reply (points and topics via the reading view, news as story rows, plain text fading at the edges), and an action row: read aloud · copy (tick shows) · retry · 👍 👎.
+- Short task results show as one line ("Opening Play Store…"); failures show a calm line with a "Why?" link that explains.
+- Tapping the text box stops listening and keeps the window open like a chat; the mic button goes back to voice mode. The last answer stays on the card between turns.
+- Animations: card fades and slides in with a spring and resizes smoothly, pill slides up on open, pill content cross-fades between typing / listening / thinking.
+- Icons are drawn in code (no icon library). The full app screen is unchanged.
