@@ -29,7 +29,7 @@ class Planner(private val context: Context, private val brain: Brain) {
         val conf = r.optDouble("confidence", 1.0).let { if (it.isNaN()) 1.0 else it }
         val cmd = Tools.toPlan(r.optJSONArray("function_calls"))
         AppLog.d("needle", "'${text.take(50)}' -> ${cmd?.javaClass?.simpleName} confidence $conf")
-        if (cmd == null || conf < 0.45) return null
+        if (cmd == null || conf < 0.6) return null
         return Plan(cmd, conf, "needle", r.optJSONArray("function_calls"))
     }
 

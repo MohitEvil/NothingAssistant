@@ -21,6 +21,16 @@ object PlanGuard {
                 is Command.Call -> has(t, "\\b(call|dial|ring|phone|contact)\\b")
                 is Command.SendSms, is Command.ComposeSms, is Command.UiMessage, is Command.UiSend -> has(t, "\\b(message|msg|text|sms|send|tell|say|reply|whatsapp|telegram|write|type|dm)\\b")
                 is Command.Priv -> has(t, "\\b(clear|force|kill|revoke|remove|disable|enable|turn|switch|reset|animation|storage|permission|permissions|audit|location|cache|data|wifi|wi-fi|bluetooth|airplane|mobile)\\b")
+                // A timer, alarm or reminder must have been asked for. "set screen time out to 15 seconds" is not a 15 second timer.
+                is Command.SetTimer -> has(t, "\\b(timers?|countdown|count down|stopwatch|remind|reminder)\\b")
+                is Command.SetAlarm -> has(t, "\\b(alarms?|wake|remind|reminder|snooze)\\b")
+                is Command.Reminder -> has(t, "\\b(remind|reminder|remember|alert me|tell me to)\\b")
+                is Command.Flashlight -> has(t, "\\b(flash ?light|torch|flash|light|lamp)\\b")
+                is Command.Volume -> has(t, "\\b(volume|loud|louder|quiet|quieter|mute|unmute|sound|silent|ring|media|alarm|call|notification)\\b")
+                is Command.Brightness -> has(t, "\\b(bright|brighter|brightness|dim|dimmer|light|darker|screen|display)\\b")
+                is Command.ScreenTimeout -> has(t, "\\b(screen|display|time ?out|sleep|off|lock|awake|backlight)\\b")
+                is Command.Dnd -> has(t, "\\b(dnd|disturb|silent|quiet|focus|mute)\\b")
+                is Command.Rotation -> has(t, "\\b(rotat|auto.?rotate|portrait|landscape|orientation)")
                 is Command.DeleteScreenshot -> has(t, "\\b(delete|remove|erase|trash)\\b")
                 is Command.AppAction -> has(t, "\\b(uninstall|remove|force|stop|clear|cache|info|details|kill)\\b")
                 else -> true

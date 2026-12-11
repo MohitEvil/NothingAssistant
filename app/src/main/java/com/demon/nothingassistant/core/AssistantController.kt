@@ -646,6 +646,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (chatty.containsMatchIn(text.trim()) && !known) return null
         pendingLearn = null
         replayPattern = null
+        com.demon.nothingassistant.agent.Skills.noteUtterance(text)
         // "Open pin media player settings", "where is private DNS": the settings map knows the way, so no planning and no waiting.
         run {
             val navable = grammar is Command.Unknown || grammar is Command.Task || grammar is Command.Search || grammar is Command.Find ||

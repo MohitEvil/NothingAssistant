@@ -77,6 +77,10 @@ object PyKb {
             entries = list.toTypedArray()
             index = HashMap(post.mapValues { it.value.toIntArray() })
             loaded = true
+        } catch (t: java.io.FileNotFoundException) {
+            // The 2 MB knowledge file isn't in this build (it was left out when the project was uploaded): no stack trace, just carry on without it.
+            com.demon.nothingassistant.debug.AppLog.d("pykb", "pybot_kb.json.gz is not in this build, so the offline Q&A is off. Put app/src/main/assets/pybot_kb.json.gz back in the project.")
+            failed = true
         } catch (t: Throwable) {
             com.demon.nothingassistant.debug.AppLog.e("pykb", "load failed", t)
             failed = true

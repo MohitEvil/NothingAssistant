@@ -352,3 +352,10 @@ Order for every spoken request: Needle 3 (on the phone) -> your cloud AI (only i
 - A question the grammar knows nothing about skips the planner and screen agent and is answered straight away, so questions got faster.
 - The loose "notification panel / control panel" matches now only fire on short sentences.
 - **More human, offline too** (`ai/Humanize.kt`): stock lines vary and never repeat back to back ("Opening X." / "Sure, opening X." / "On it…" / "Here's X."; "Done." / "All set." / "Sorted."), failures own up naturally ("Hmm, I couldn't find an app called X. Is it installed?"), and Hinglish requests get Hinglish replies in the voice's gender.
+
+## Round 28 — no more wrong plans learned
+From a real log: "set screen time how to 15 seconds" (a mishearing of "time out") became a 15-second TIMER, was saved as a shortcut, and was then replayed for "set display time out to 15 seconds".
+- "display time out", "screen time how to", "backlight timeout", "screen sleep time" are all the screen-timeout setting now.
+- Plans from Needle or the cloud AI must be backed by words you said: a timer needs "timer/countdown", an alarm needs "alarm/wake", plus flashlight, volume, brightness, DND, rotation, reminder checks. Needle must now be at least 60% sure (was 45%).
+- Saved shortcuts are checked when saved and when replayed, and old wrong ones are removed at start-up. If you ask nearly the same thing again within 2.5 minutes, the shortcut behind the last attempt is dropped and not learned again for an hour.
+- The offline Q&A file (`app/src/main/assets/pybot_kb.json.gz`, 2.2 MB) was missing from the build in the log; it now fails quietly with a clear one-line note instead of a stack trace.

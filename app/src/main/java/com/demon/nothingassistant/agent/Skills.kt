@@ -17,6 +17,10 @@ object Skills {
 
     private var sp: android.content.SharedPreferences? = null
     private val list = ArrayList<Skill>()
+    /** Sentences whose saved plan was dropped because the person asked again: not learned again for an hour. */
+    private val banned = HashMap<String, Long>()
+    private var lastPat: String? = null
+    private var lastAt = 0L
 
     fun init(ctx: Context) {
         if (sp != null) return
@@ -25,6 +29,10 @@ object Skills {
             val arr = JSONArray(sp!!.getString("v1", "[]"))
             for (i in 0 until arr.length()) arr.getJSONObject(i).let { list.add(Skill(it.getString("p"), it.getString("c"), it.optInt("u", 1), it.optInt("f", 0), it.optLong("t"))) }
         }
+        // Clean out shortcuts saved by an older build that don't match what the sentence says ("screen time out" -> timer).
+        val before = list.size
+        list.removeAll { s -> runCatching { Tools.toPlan(JSONArray(s.calls))?.let { !PlanGuard.ok(s.pattern, it) } ?: false }.getOrDefault(false) }
+        if (list.size != before) { AppLog.d("skills", "removed ${before - list.size} saved shortcut(s) that didn't match their sentence"); save() }
     }
 
     @Synchronized private fun save() {
@@ -52,7 +60,11 @@ object Skills {
         }
         val b = best ?: return null
         if (bestScore < 0.93) return null
-        return runCatching { b.pattern to JSONArray(b.calls) }.getOrNull()
+        val calls = runCatching { JSONArray(b.calls) }.getOrNull() ?: return null
+        // A saved plan must still be backed by the words said now.
+        if (runCatching { Tools.toPlan(calls)?.let { !PlanGuard.ok(text, it) } ?: false }.getOrDefault(false)) { list.remove(b); save(); return null }
+        lastPat = b.pattern; lastAt = System.currentTimeMillis()
+        return b.pattern to calls
     }
 
     /** Remember a plan that worked. Only multi-step or non-trivial plans are worth keeping. */
@@ -60,6 +72,10 @@ object Skills {
         if (calls == null || calls.length() == 0) return
         val n = norm(text)
         if (n.length < 6) return
+        if ((banned[n] ?: 0L) > System.currentTimeMillis()) return
+        // Only plans backed by what was said are worth keeping.
+        if (runCatching { Tools.toPlan(calls)?.let { !PlanGuard.ok(text, it) } ?: false }.getOrDefault(false)) return
+        lastPat = n; lastAt = System.currentTimeMillis()
         val raw = calls.toString()
         val old = list.firstOrNull { it.pattern == n }
         if (old != null) { old.calls = raw; old.uses++; old.fails = 0; old.ts = System.currentTimeMillis() }
@@ -73,6 +89,22 @@ object Skills {
     }
 
     @Synchronized fun succeeded(pattern: String) { list.firstOrNull { it.pattern == pattern }?.let { it.uses++; it.fails = 0; it.ts = System.currentTimeMillis(); save() } }
+
+    /**
+     * Called for every sentence. Asking nearly the same thing again within a couple of minutes means the last attempt
+     * didn't do what was wanted: its saved shortcut is dropped and not learned again for an hour.
+     */
+    @Synchronized fun noteUtterance(text: String) {
+        val n = norm(text); val lp = lastPat ?: return
+        if (n.length < 6 || System.currentTimeMillis() - lastAt > 150_000) return
+        val sim = if (lp == n) 1.0 else Matcher.jaroWinkler(lp, n) * 0.5 + Matcher.levenshteinRatio(lp, n) * 0.5
+        if (sim >= 0.72) {
+            list.firstOrNull { it.pattern == lp }?.let { list.remove(it); save(); AppLog.d("skills", "dropped '$lp': asked again, so it wasn't right") }
+            banned[lp] = System.currentTimeMillis() + 3_600_000L
+            banned[n] = System.currentTimeMillis() + 3_600_000L
+            lastPat = null
+        }
+    }
 
     @Synchronized fun clear() { list.clear(); save() }
     @Synchronized fun count() = list.size

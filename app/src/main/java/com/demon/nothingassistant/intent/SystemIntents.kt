@@ -12,7 +12,11 @@ object SystemIntents {
     private val onW = "\\b(on|enable|start|activate)\\b"
     private val offW = "\\b(off|disable|stop|deactivate)\\b"
 
-    fun parse(s: String, l: String): Command? {
+    /** "display time out", "screen time how to" (a common mishearing), "backlight timeout": all the one setting. */
+    private val timeoutWords = Regex("\\b(?:screen|display|backlight)\\s*(?:time\\s*out|timeout|time\\s+(?:how|hout|hat|our|hour)\\s+to|time\\s*off|sleep(?:\\s+time)?|off\\s+time|lock\\s+time)\\b")
+
+    fun parse(s: String, l0: String): Command? {
+        val l = timeoutWords.replace(l0, "screen timeout")
         HelperPhrases.parse(s, l)?.let { return it }
         // Brightness
         if (has(l, "\\bbrightness\\b|\\b(?:dim|brighten)\\b|screen (?:brighter|dimmer)")) {
