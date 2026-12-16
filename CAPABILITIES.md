@@ -369,3 +369,4 @@ From a real log: "set screen time how to 15 seconds" (a mishearing of "time out"
 - Tapping the text box stops listening and keeps the window open like a chat; the mic button goes back to voice mode. The last answer stays on the card between turns.
 - Animations: card fades and slides in with a spring and resizes smoothly, pill slides up on open, pill content cross-fades between typing / listening / thinking.
 - Icons are drawn in code (no icon library). The full app screen is unchanged.
+- Round 29 fix: missing `animateFloat` import in ChatPanel.kt (the only build error).
