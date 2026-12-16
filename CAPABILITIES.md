@@ -370,3 +370,7 @@ From a real log: "set screen time how to 15 seconds" (a mishearing of "time out"
 - Animations: card fades and slides in with a spring and resizes smoothly, pill slides up on open, pill content cross-fades between typing / listening / thinking.
 - Icons are drawn in code (no icon library). The full app screen is unchanged.
 - Round 29 fix: missing `animateFloat` import in ChatPanel.kt (the only build error).
+
+## Round 30 — "open display time out settings"
+- A named setting that the settings map knows as a deeper option (like Display › Screen timeout, which no direct intent opens) now goes straight to the route instead of a loose "Did you mean…?" question.
+- "time out" / "time-out" is read as "timeout" in the settings map.

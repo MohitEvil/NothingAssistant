@@ -655,6 +655,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
             val navable = grammar is Command.Unknown || grammar is Command.Task || grammar is Command.Search || grammar is Command.Find ||
                 (grammar is Command.OpenApp && Regex("\\b(?:settings?|options?|page|menu)$", RegexOption.IGNORE_CASE).containsMatchIn(text.trim().trimEnd('.', '!', '?')))
             if (navable) com.demon.nothingassistant.action.SettingsMap.navGoal(text)?.let { m -> AppLog.d("route", "settings map: ${m.entry.crumbs}"); return Command.Task(text) }
+            // "open display time out settings" parses as a named setting, and a loose name match would only ask "did you mean…?". A deeper option the map knows goes straight there.
+            if (grammar is Command.OpenSetting) com.demon.nothingassistant.action.SettingsMap.navGoal(text)?.takeIf { it.entry.path.size >= 2 && it.entry.depth < it.entry.path.size }?.let { m -> AppLog.d("route", "settings map (named): ${m.entry.crumbs}"); return Command.Task(text) }
         }
         // A plan that worked before for this very sentence: replay it, offline, with no model.
         if (!known || grammar is Command.Chain) {

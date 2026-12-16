@@ -326,6 +326,7 @@ About phone > Regulatory labels|Regulatory information ; regulatory labels, regu
     /** What the person asked for, with the polite and filler words taken away: "open the pin media player settings" -> "pin media player". */
     fun clean(text: String): String {
         var t = text.trim().trim('.', '!', '?', ',').lowercase()
+        t = t.replace(Regex("\\btime[- ]out\\b"), "timeout").replace(Regex("\\bscreen time how to\\b"), "screen timeout")
         t = lead.replace(t, "")
         var prev: String
         do { prev = t; t = tail.replace(t, "").trim() } while (t != prev)
