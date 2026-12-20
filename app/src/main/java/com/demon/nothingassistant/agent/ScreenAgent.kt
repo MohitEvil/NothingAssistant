@@ -1,6 +1,7 @@
 package com.demon.nothingassistant.agent
 
 import com.demon.nothingassistant.access.NothingAccess
+import com.demon.nothingassistant.access.settle
 import com.demon.nothingassistant.action.ActionResult
 import com.demon.nothingassistant.ai.Brain
 import com.demon.nothingassistant.debug.AppLog
@@ -50,7 +51,7 @@ class ScreenAgent(
             val named = m.groupValues[2].trim().ifEmpty { null }
             val app = if (named != null) named.also { exec(Command.OpenApp(it)).let { r -> if (r !is ActionResult.Success) return r } }
             else openFirst(foodApps) ?: return ActionResult.Failure("I couldn't find a food app like Swiggy or Zomato.")
-            delay(1500)
+            settle(1500)
             exec(Command.UiSearch(item, pick = true, first = true))
             return ActionResult.Success("I searched $item in ${cap(app)} and opened the first match. Pick what you like and add it. I'll never pay without asking you.")
         }
@@ -60,7 +61,7 @@ class ScreenAgent(
             val named = m.groupValues[2].trim().ifEmpty { null }
             val app = if (named != null) named.also { exec(Command.OpenApp(it)).let { r -> if (r !is ActionResult.Success) return r } }
             else openFirst(rideApps) ?: return ActionResult.Failure("I couldn't find Uber, Ola or Rapido on this phone.")
-            delay(2000)
+            settle(2000)
             exec(Command.UiSearch(dest, pick = true, first = true))
             return ActionResult.Success("I put $dest in ${cap(app)} as the destination. Choose the ride type and I'll stop before you confirm and pay.")
         }
@@ -70,7 +71,7 @@ class ScreenAgent(
             val named = m.groupValues[2].trim().ifEmpty { null }
             val app = if (named != null) named.also { exec(Command.OpenApp(it)).let { r -> if (r !is ActionResult.Success) return r } }
             else openFirst(tableApps) ?: return ActionResult.Failure("I couldn't find a dining app like Zomato or District.")
-            delay(1500)
+            settle(1500)
             exec(Command.UiSearch(place, pick = true, first = true))
             return ActionResult.Success("Opened $place in ${cap(app)}. Choose the time and guests and I'll stop before you confirm.")
         }
@@ -143,7 +144,7 @@ class ScreenAgent(
             if (repeats >= 2) return ActionResult.Failure("I kept repeating the same step, so I stopped. " + progress(hist))
             when (a.name) {
                 "done" -> return ActionResult.Success(a.say.ifBlank { "That's as far as I should go. " + progress(hist) })
-                "open_app" -> { val r = exec(Command.OpenApp(a.arg)); if (r !is ActionResult.Success) return r; hist += "opened ${a.arg}"; delay(1800); continue }
+                "open_app" -> { val r = exec(Command.OpenApp(a.arg)); if (r !is ActionResult.Success) return r; hist += "opened ${a.arg}"; settle(1800); continue }
                 "tap" -> {
                     val label = Regex("^\\[?(\\d+)]?$").find(a.arg)?.groupValues?.get(1)?.toIntOrNull()?.let { n -> ui.firstOrNull { it.n == n }?.label } ?: a.arg
                     val r = exec(Command.UiSmart(label))
@@ -155,7 +156,7 @@ class ScreenAgent(
                 "back" -> { exec(Command.GlobalAction(GlobalKey.BACK)); hist += "went back" }
                 else -> return ActionResult.Failure("I wasn't sure what to do next. " + progress(hist))
             }
-            delay(800)
+            settle(800)
             val after = ScreenPruner.hash(ScreenPruner.snapshot(NothingAccess.instance ?: svc))
             if (after == before && a.name != "input_text") {
                 // Screen-change detection: nothing moved, so tell the model and let it try something else.

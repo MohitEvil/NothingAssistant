@@ -45,33 +45,76 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
 
     fun configured(): Boolean = settings.aiVoiceEnabled && settings.voiceProviders.any { it.ready }
 
+    /** Uptime (ms) before which the first sound must not start: Google's closing "ding" can still be landing. Synthesis does not wait for it. */
+    @Volatile private var holdUntil = 0L
+
+    /** Hold the first sound back for [ms], while the text is already being turned into speech. */
+    fun holdFor(ms: Long) { holdUntil = if (ms > 0) android.os.SystemClock.uptimeMillis() + ms else 0L }
+
+    /** True when the first voice is one whose playback can be held (file based); streamed ones start the moment audio arrives. */
+    fun holdable(): Boolean = settings.voiceProviders.firstOrNull { it.ready }?.let { !streams(it) } == true
+
+    /** Edge voices read each sentence in its own language unless this is switched off (SharedPreferences "voice_guard" › edge_auto_lang). */
+    private fun autoLang(): Boolean = context.getSharedPreferences("voice_guard", Context.MODE_PRIVATE).getBoolean("edge_auto_lang", true)
+
+    private fun isEdge(p: Provider) = p.baseUrl.startsWith(EdgeTts.URL_PREFIX)
+
+    /** The pieces a reply is spoken in: for Edge by sentence and language, for the others the older first-sentence-then-groups cut. */
+    private fun pieces(p: Provider, text: String): List<EdgeLang.Piece> {
+        if (isEdge(p)) return EdgeLang.plan(text, autoLang())
+        return chunk(text).map { EdgeLang.Piece(it, "") }
+    }
+
+    /** A reply cut into pieces that are all being made at once (three at a time), in order. */
+    private inner class Run(val p: Provider, val parts: List<EdgeLang.Piece>) {
+        private val sem = java.util.concurrent.Semaphore(3, true)
+        @Volatile var cancelled = false
+        val futures: List<java.util.concurrent.Future<File?>> = parts.map { part ->
+            pool.submit(java.util.concurrent.Callable<File?> {
+                sem.acquire()
+                try {
+                    if (cancelled) null
+                    else try { synthPiece(p, part) } catch (e: Exception) { AppLog.e("cloudvoice", "${p.name}: ${e.message}"); null }
+                } finally { sem.release() }
+            })
+        }
+        fun first(): File? = runCatching { futures[0].get(30, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
+        fun cancel() { cancelled = true; futures.forEach { runCatching { it.cancel(false) } } }
+    }
+
+    @Volatile private var currentRun: Run? = null
+
     fun speak(text: String, onStart: () -> Unit, onDone: () -> Unit, onFail: () -> Unit) {
         val my = ++token
+        currentRun?.cancel()
         val providers = settings.voiceProviders.filter { it.ready }
         pool.execute {
             var handled = false
             var file: File? = null
-            var queue: Triple<Provider, List<String>, File>? = null
+            var run: Run? = null
             for (p in providers) {
                 if (my != token) return@execute
                 try {
                     if (streams(p)) { play(p, text.take(3800), my) { main.post { if (my == token) onStart() } }; handled = true }
                     else {
-                        // Long answers: the first sentence is made and played at once while the rest is made in the background.
-                        val chunks = chunk(text)
-                        if (chunks.size > 1) { val first = synth(p, chunks[0]); if (first != null) queue = Triple(p, chunks, first) }
-                        else file = synth(p, text)
+                        // All pieces are synthesised at once; the first one is played as soon as it is ready while the rest finish behind it.
+                        val parts = pieces(p, text)
+                        if (parts.size > 1) {
+                            val r = Run(p, parts)
+                            currentRun = r
+                            if (r.first() != null) run = r else r.cancel()
+                        } else file = synthPiece(p, parts[0])
                     }
                 } catch (e: Exception) {
                     AppLog.e("cloudvoice", "${p.name}: ${e.message}")
                 }
-                if (handled || file != null || queue != null) break
+                if (handled || file != null || run != null) break
             }
             main.post {
-                if (my != token) return@post
+                if (my != token) { run?.cancel(); return@post }
                 when {
                     handled -> onDone()
-                    queue != null -> playChunks(queue!!, my, onStart, onDone, onFail)
+                    run != null -> playQueue(run!!.futures, my, onStart, onDone, onFail)
                     file != null -> playFile(file, my, onStart, onDone, onFail)
                     else -> onFail()
                 }
@@ -101,33 +144,90 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
         return out
     }
 
-    /** Plays the chunks one after another; the next ones are produced while the current one is heard. */
-    private fun playChunks(q: Triple<Provider, List<String>, File>, my: Int, onStart: () -> Unit, onDone: () -> Unit, onFail: () -> Unit) {
-        val (p, chunks, firstFile) = q
-        val files = arrayOfNulls<File>(chunks.size)
-        val ready = Array(chunks.size) { java.util.concurrent.CountDownLatch(1) }
-        files[0] = firstFile; ready[0].countDown()
-        pool.execute {
-            for (i in 1 until chunks.size) {
-                if (my != token) break
-                files[i] = runCatching { synth(p, chunks[i]) }.getOrNull()
-                ready[i].countDown()
-            }
-        }
-        fun playNext(i: Int) {
-            if (my != token) return
-            if (i >= chunks.size) { onDone(); return }
+    private fun newPlayer(f: File): MediaPlayer {
+        val mp = MediaPlayer()
+        mp.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        mp.setDataSource(f.absolutePath)
+        return mp
+    }
+
+    @Volatile private var pendingNext: MediaPlayer? = null
+
+    /**
+     * Plays the pieces back to back. While piece i is heard, piece i+1 is already loaded into its own player, so it starts the instant
+     * the first one ends (no gap, no waiting to open the file). A piece that failed is skipped. All callbacks run on the main thread.
+     */
+    private fun playQueue(fs: List<java.util.concurrent.Future<File?>>, my: Int, onStart: () -> Unit, onDone: () -> Unit, onFail: () -> Unit) {
+        var nextIdx = -1
+        var nextMp: MediaPlayer? = null
+        var nextState = 0 // 0 nothing, 1 loading, 2 ready, 3 failed
+        var waiting = false
+        var started = false
+        lateinit var advance: () -> Unit
+
+        fun prepare(i: Int) {
+            if (i >= fs.size) return
+            nextIdx = i; nextMp = null; nextState = 1
             pool.execute {
-                ready[i].await(25, java.util.concurrent.TimeUnit.SECONDS)
-                val f = files[i]
+                val f = runCatching { fs[i].get(30, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
                 main.post {
-                    if (my != token) return@post
-                    if (f == null) { if (i == 0) onFail() else playNext(i + 1) }
-                    else playFile(f, my, { if (i == 0) onStart() }, { playNext(i + 1) }, { playNext(i + 1) })
+                    if (my != token || nextIdx != i) return@post
+                    if (f == null) { nextState = 3; if (waiting) { waiting = false; advance() }; return@post }
+                    var fired = false
+                    val done = { mp: MediaPlayer?, ok: Boolean ->
+                        if (!fired) {
+                            fired = true
+                            if (my != token || nextIdx != i) { runCatching { mp?.release() } }
+                            else {
+                                if (ok && mp != null) { nextMp = mp; pendingNext = mp; nextState = 2 } else { runCatching { mp?.release() }; nextState = 3 }
+                                if (waiting) { waiting = false; advance() }
+                            }
+                        }
+                    }
+                    try {
+                        val mp = newPlayer(f)
+                        mp.setOnPreparedListener { done(mp, true) }
+                        mp.setOnErrorListener { _, _, _ -> done(mp, false); true }
+                        mp.prepareAsync()
+                    } catch (e: Exception) { done(null, false) }
                 }
             }
         }
-        playNext(0)
+
+        fun begin(mp: MediaPlayer, i: Int) {
+            if (my != token) { runCatching { mp.release() }; return }
+            release() // the previous piece (and VoiceBands) — pendingNext is already cleared by the caller
+            player = mp
+            val last = i >= fs.size - 1
+            mp.setOnCompletionListener { if (my == token) { if (last) { release(); onDone() } else advance() } }
+            mp.setOnErrorListener { _, _, _ -> if (my == token) { if (last) { release(); onDone() } else advance() }; true }
+            if (!started) { started = true; onStart() }
+            runCatching { VoiceBands.attach(mp.audioSessionId) }
+            mp.start()
+            prepare(i + 1)
+        }
+
+        advance = adv@{
+            if (my != token) return@adv
+            when (nextState) {
+                2 -> {
+                    val mp = nextMp!!; val i = nextIdx
+                    nextMp = null; pendingNext = null; nextState = 0
+                    val wait = if (i == 0) holdUntil - android.os.SystemClock.uptimeMillis() else 0L
+                    if (wait > 20) main.postDelayed({ begin(mp, i) }, wait) else begin(mp, i)
+                }
+                3 -> {
+                    val i = nextIdx
+                    if (i == 0 && !started) { onFail(); return@adv }
+                    if (i >= fs.size - 1) { release(); onDone(); return@adv }
+                    waiting = true
+                    prepare(i + 1)
+                }
+                else -> waiting = true
+            }
+        }
+        prepare(0)
+        waiting = true
     }
 
     private fun streams(p: Provider) = p.baseUrl.contains("generativelanguage") || p.baseUrl.contains("elevenlabs") || p.baseUrl.contains("api.openai.com")
@@ -363,6 +463,8 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
     // ---------- file based (Groq, custom addresses) ----------
 
     private fun playFile(f: File, my: Int, onStart: () -> Unit, onDone: () -> Unit, onFail: () -> Unit) {
+        val wait = holdUntil - android.os.SystemClock.uptimeMillis()
+        if (wait > 20) { holdUntil = 0L; main.postDelayed({ if (my == token) playFile(f, my, onStart, onDone, onFail) }, wait); return }
         release()
         try {
             val mp = MediaPlayer()
@@ -418,6 +520,7 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
 
     fun stop() {
         token++
+        currentRun?.cancel()
         release()
         runCatching { track?.pause(); track?.flush() }
         val c = conn
@@ -426,8 +529,31 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
 
     private fun release() {
         VoiceBands.detach()
+        pendingNext?.let { runCatching { it.release() } }
+        pendingNext = null
         player?.let { runCatching { it.stop() }; runCatching { it.release() } }
         player = null
+    }
+
+    /** One piece of a reply. For Edge the voice follows the piece's language (same gender as the chosen voice); if that voice is refused, the chosen one is used. */
+    private fun synthPiece(p: Provider, part: EdgeLang.Piece): File? {
+        if (!isEdge(p)) return synth(p, part.text)
+        val clean = part.text.take(3800)
+        val base = p.extra.ifBlank { "en-US-AriaNeural" }
+        val voice = if (autoLang()) EdgeLang.voiceFor(part.lang, base, dir) else base
+        fun one(v: String): File? {
+            val f = File(dir, "e_${v}_${settings.voiceSpeed}_${clean.hashCode()}.mp3")
+            if (f.exists() && f.length() > 200) return f
+            val mp3 = EdgeTts.synthesize(clean, v, settings.voiceSpeed)
+            f.writeBytes(mp3)
+            trim()
+            return f.takeIf { it.length() > 200 }
+        }
+        return try { one(voice) } catch (e: Exception) {
+            if (voice == base) throw e
+            AppLog.e("cloudvoice", "voice $voice failed (${e.message}), using $base")
+            one(base)
+        }
     }
 
     /** Download-then-play path for providers that can't stream raw audio. */
@@ -461,7 +587,7 @@ class CloudVoice(private val context: Context, private val settings: Settings) {
 
     private fun trim() {
         val files = dir.listFiles()?.sortedBy { it.lastModified() } ?: return
-        if (files.size > 60) files.take(files.size - 60).forEach { it.delete() }
+        if (files.size > 120) files.take(files.size - 120).forEach { it.delete() }
     }
 
     private fun get(url: String, p: Provider): String {

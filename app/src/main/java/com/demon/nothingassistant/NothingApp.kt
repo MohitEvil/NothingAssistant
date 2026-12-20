@@ -25,7 +25,7 @@ class NothingApp : Application() {
         com.demon.nothingassistant.agent.Skills.init(this)
         com.demon.nothingassistant.audio.Cue.recover(this)
         com.demon.nothingassistant.ai.Banter.init(this)
-        com.demon.nothingassistant.ai.PyKb.init(this)
+        com.demon.nothingassistant.ai.OfflineQa.init(this)
         com.demon.nothingassistant.ui.NFont.init(this)
         settings = Settings(this)
         com.demon.nothingassistant.priv.Priv.preference = { settings.privMode }

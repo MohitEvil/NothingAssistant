@@ -438,6 +438,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         com.demon.nothingassistant.audio.Cue.listening()
         speech.start(settings.language, settings.preferOffline, settings.asrEngine)
         runCatching { brain.warmUp() }
+        runCatching { voice.warmUp() }
         ensureWindow()
     }
 
@@ -882,9 +883,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 remember(text, it); respond(text, it); return
             }
         }
-        // PyBot's offline question-and-answer knowledge: instant, no network, and only when the match is solid.
+        // Offline question-and-answer knowledge: instant, no network, and only when the match is solid.
         if (!casual) {
-            val kb = withContext(Dispatchers.Default) { runCatching { com.demon.nothingassistant.ai.PyKb.answer(text) }.getOrNull() }
+            val kb = withContext(Dispatchers.Default) { runCatching { com.demon.nothingassistant.ai.OfflineQa.answer(text) }.getOrNull() }
             if (kb != null && !brain.configured()) { remember(text, kb); respond(text, kb); return }
             kbRef = kb
         }
@@ -1381,7 +1382,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (settings.speakReplies && voice.available) {
             voice.speak(message, { go() }, { if (keepOpen && token == flow) continueSession() })
             scope.launch {
-                delay(280) // never hold the action back longer than this if the voice is slow to start
+                delay(160) // never hold the action back longer than this if the voice is slow to start
                 go()
             }
         } else {

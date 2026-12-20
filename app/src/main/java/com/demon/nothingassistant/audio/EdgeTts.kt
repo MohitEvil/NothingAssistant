@@ -20,7 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Microsoft Edge's free "Read Aloud" voices (350+ neural voices, no account, no key), adapted from the AndroidHarness project.
+ * Microsoft Edge's free "Read Aloud" voices (350+ neural voices, no account, no key).
  * Speech is a short WebSocket session: send the SSML, collect MP3 frames until turn.end. The voice list is one plain HTTP call.
  * The service is unofficial, so every call can fail; callers fall back to the offline voice.
  */
@@ -44,7 +44,9 @@ object EdgeTts {
 
     class EdgeError(message: String, val status: Int?) : IOException(message)
 
+    // HTTP/1.1 only, like a WebSocket upgrade: a connection warmed up with warm() can then be reused by the next speech request.
     private val http = OkHttpClient.Builder()
+        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -74,8 +76,24 @@ object EdgeTts {
 
     private fun ssml(text: String, short: String, speed: Float): String {
         val pct = ((speed.coerceIn(0.5f, 2f) - 1f) * 100).toInt()
-        return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'><voice name='${tag(short)}'>" +
+        val loc = short.split('-').take(2).joinToString("-").ifBlank { "en-US" }
+        return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='$loc'><voice name='${tag(short)}'>" +
             "<prosody rate='${if (pct >= 0) "+" else ""}$pct%' pitch='+0Hz'>${esc(text)}</prosody></voice></speak>"
+    }
+
+    /**
+     * Opens (and keeps alive) a connection to Edge's speech server and refreshes the client build in the background,
+     * so the next line of speech skips the TLS handshake and any version lookup. Safe to call often; does nothing if recently done.
+     */
+    @Volatile private var warmAt = 0L
+    fun warm() {
+        val now = System.currentTimeMillis()
+        if (now - warmAt < 60_000L) return
+        warmAt = now
+        Thread {
+            runCatching { refreshBuild(false) }
+            runCatching { http.newCall(Request.Builder().url("https://api.msedgeservices.com/").head().build()).execute().close() }
+        }.apply { isDaemon = true }.start()
     }
 
     /** Microsoft refuses clients that claim an old Edge build, so the current one is read from its public update feed (cached a day). */
@@ -140,7 +158,8 @@ object EdgeTts {
     fun synthesize(text: String, short: String, speed: Float = 1f): ByteArray {
         if (text.none { it.isLetterOrDigit() }) throw IllegalArgumentException("Nothing to speak")
         if (short.isBlank()) throw IllegalStateException("Choose an Edge voice first.")
-        refreshBuild(false)
+        // The build lookup runs in the background (see warm); a stale one is only fixed after a 403, below.
+        if (System.currentTimeMillis() - buildAt > 24L * 3600_000L) warm()
         // 403 = stale client build (refresh it); 429, 5xx and "no audio" are brief server hiccups, so one or two quick retries usually fix them.
         var last: Exception? = null
         for (attempt in 0..2) {

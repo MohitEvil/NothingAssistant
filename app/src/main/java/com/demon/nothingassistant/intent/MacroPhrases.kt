@@ -126,6 +126,8 @@ object MacroPhrases {
             .trim(' ', ',', '.')
         action = action.replace(Regex("^(?:schedule|automate|set up an automation to|set a task to|create a task to|repeat)\\s+(?:to\\s+)?", I), "").trim()
         if (action.length < 3) return null
+        // "schedule a meeting with Rahul tomorrow at 4": that is a calendar event, not a command to run later.
+        if (Regex("^(?:an? |the |my )?(?:calendar )?(?:event|meeting|appointment)\\b", I).containsMatchIn(action)) return null
         if (Regex("\\b(?:alarm|timer)\\b", I).containsMatchIn(action) && Regex("^(?:set|make|create|add|start|wake|schedule|cancel|delete|remove|show|stop)", I).containsMatchIn(action)) return null
         val remind = Regex("^remind me (?:to |about |that )?(.+)$", I).find(action)
         if (remind != null) {

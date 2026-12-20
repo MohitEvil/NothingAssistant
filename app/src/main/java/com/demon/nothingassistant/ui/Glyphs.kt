@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Line icons on a 24 by 24 grid (the Lucide set, ISC licence, the same family AndroidHarness uses). Every icon is a few strokes, so it
+ * Line icons on a 24 by 24 grid (drawn after the Lucide set, ISC licence). Every icon is a few strokes, so it
  * can be drawn on stroke by stroke when it appears and can breathe while it is the centre of attention. No two things share an icon.
  */
 class Ic(vararg val d: String) {

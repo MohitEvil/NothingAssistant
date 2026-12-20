@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.demon.nothingassistant.access.NothingAccess
+import com.demon.nothingassistant.access.settle
 import com.demon.nothingassistant.access.Ocr
 import com.demon.nothingassistant.action.ActionResult
 import com.demon.nothingassistant.action.Targeting
@@ -140,10 +141,9 @@ class AiAgent(
     private val trail = ArrayList<String>()
     private var lastTitle = ""
 
-    private suspend fun settle(svc: NothingAccess) {
-        delay(220)
-        var after = svc.signature(); var waited = 0
-        while (waited < 1100) { delay(120); waited += 120; val s2 = svc.signature(); if (s2 == after) break; after = s2 }
+    /** After an action: wait for the screen to react and go quiet (usually 150-350 ms), instead of a fixed sleep. */
+    private suspend fun settleAfter(svc: NothingAccess, since: Long = svc.eventCount) {
+        svc.awaitSettled(since = since, maxMs = 1600, quietMs = 140, firstEventMs = 450)
     }
 
     private fun doneText(e: com.demon.nothingassistant.action.SettingsMap.Entry): String =
@@ -158,9 +158,9 @@ class AiAgent(
         AppLog.d("aiagent", "settings route: ${e.crumbs} (score ${m.score})")
         com.demon.nothingassistant.service.WindowAnchor.hold(ctx, 60_000L)
         progress("Opening Settings…")
-        val byIntent = e.action != null && e.depth > 0 && runCatching { ctx.startActivity(Intent(e.action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-        if (!byIntent) runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
-        delay(if (byIntent) 900L else 1100L)
+        val byIntent = e.action != null && e.depth > 0 && runCatching { ctx.also { com.demon.nothingassistant.access.markAction() }.startActivity(Intent(e.action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        if (!byIntent) runCatching { ctx.also { com.demon.nothingassistant.access.markAction() }.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        settle(if (byIntent) 900L else 1100L)
         trail += "opening Settings"
         val from = if (byIntent) e.depth else 0
         val rest = e.path.drop(from)
@@ -173,8 +173,9 @@ class AiAgent(
             trail += (if (last && e.control) "finding " else "opening ") + alts.first()
             val node = svc.scrollToFind(alts, 10) ?: return searchRoute(svc, e)
             if (last && e.control) break
+            val c0 = svc.eventCount
             if (!svc.clickSure(node)) return searchRoute(svc, e)
-            settle(svc)
+            settleAfter(svc, c0)
         }
         return ActionResult.Success(doneText(e))
     }
@@ -189,9 +190,10 @@ class AiAgent(
         val seen = look(svc)
         val hit = seen.els.filter { it.kind != "field" && !pay.containsMatchIn(it.label) }
             .map { it to Targeting.score(e.name, it.label) }.filter { it.second >= 64 }.maxByOrNull { it.second }?.first ?: return null
-        val ok = if (hit.cand != null) svc.clickSure(hit.cand.node) else svc.tapAt(hit.x.toFloat(), hit.y.toFloat()).also { delay(300) }
+        val c1 = svc.eventCount
+        val ok = if (hit.cand != null) svc.clickSure(hit.cand.node) else svc.tapAt(hit.x.toFloat(), hit.y.toFloat())
         if (!ok) return null
-        settle(svc)
+        settleAfter(svc, c1)
         return ActionResult.Success(doneText(e))
     }
 
@@ -269,10 +271,8 @@ class AiAgent(
                 val out = perform(o, action, el, here, svcNow)
                 if (out.terminal != null) return out.terminal
                 // Let the screen settle (quick polling), then say what changed so the AI can judge.
-                delay(220)
-                var after = svcNow?.signature() ?: 0
-                var waited = 0
-                while (waited < 1100 && svcNow != null) { delay(120); waited += 120; val s2 = svcNow.signature(); if (s2 == after) break; after = s2 }
+                if (svcNow != null) svcNow.awaitSettled(svcNow.actMark, maxMs = 1100, quietMs = 100, firstEventMs = 300) else delay(220)
+                val after = svcNow?.signature() ?: 0
                 val title2 = svcNow?.topTitle().orEmpty()
                 val changed = svcNow != null && after != here.sig
                 lastChangedNot = svcNow != null && !changed
@@ -328,19 +328,19 @@ class AiAgent(
                 }
                 if (target != null) {
                     val c = target.cand
-                    val ok = if (c != null) s.clickSure(c.node) else s.tapAt(target.x.toFloat(), target.y.toFloat()).also { delay(300) }
+                    val ok = if (c != null) s.clickSure(c.node) else s.tapAt(target.x.toFloat(), target.y.toFloat()).also { settle(300) }
                     return Out(if (ok) "tapped '${target.label}'" else "tap on '${target.label}' failed")
                 }
-                if (x >= 0 && y >= 0) { val ok = s.tapAt(x.toFloat(), y.toFloat()); delay(300); return Out(if (ok) "tapped $x,$y" else "tap failed") }
+                if (x >= 0 && y >= 0) { val ok = s.tapAt(x.toFloat(), y.toFloat()); settle(300); return Out(if (ok) "tapped $x,$y" else "tap failed") }
                 return Out("tap needs an id, text or x,y")
             }
             "type" -> {
                 val s = needSvc() ?: return Out("screen control is off")
                 val text = o.optString("text")
                 el?.let { }
-                o.opt("id")?.toString()?.toIntOrNull()?.let { id -> now.els.firstOrNull { it.id == id }?.let { f -> f.cand?.let { s.click(it.node) } ?: s.tapAt(f.x.toFloat(), f.y.toFloat()); delay(350) } }
+                o.opt("id")?.toString()?.toIntOrNull()?.let { id -> now.els.firstOrNull { it.id == id }?.let { f -> f.cand?.let { s.click(it.node) } ?: s.tapAt(f.x.toFloat(), f.y.toFloat()); settle(350) } }
                 val r = exec(Command.UiType(text))
-                if (o.optBoolean("submit", false)) { delay(250); s.imeEnter() }
+                if (o.optBoolean("submit", false)) { settle(250); s.imeEnter() }
                 return Out(if (r is ActionResult.Failure) "typing failed: ${r.message.take(60)}" else "typed '${text.take(24)}'")
             }
             "scroll" -> {
@@ -368,24 +368,24 @@ class AiAgent(
                 val r = exec(Command.OpenApp(o.optString("name")))
                 if (r is ActionResult.Confirm) return Out("needs the user to choose", r)
                 if (r is ActionResult.Failure) return Out("could not open: ${r.message.take(60)}")
-                delay(1200)
+                settle(1200)
                 return Out("opened ${o.optString("name")}")
             }
             "open_settings" -> {
                 val r = exec(Command.OpenSetting(o.optString("page")))
                 if (r is ActionResult.Confirm) return Out("needs the user to choose", r)
                 if (r is ActionResult.Failure) return Out("no such settings page (${r.message.take(60)}); try settings_search")
-                delay(900)
+                settle(900)
                 return Out("opened settings page '${o.optString("page")}'")
             }
             "settings_search" -> {
                 val s = needSvc() ?: return Out("screen control is off")
-                runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
-                delay(1100)
+                runCatching { ctx.also { com.demon.nothingassistant.access.markAction() }.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+                settle(1100)
                 val t = s.findSearchTrigger() ?: return Out("opened Settings but found no search box")
-                if (!t.second) { s.click(t.first); delay(700) }
+                if (!t.second) { s.click(t.first); settle(700) }
                 val ok = s.setText(o.optString("query"))
-                delay(900)
+                settle(900)
                 return Out(if (ok) "typed '${o.optString("query")}' into the Settings search; results are listed" else "couldn't type into the search box")
             }
             "intent" -> {
@@ -394,8 +394,8 @@ class AiAgent(
                 val i = Intent(act).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 o.optString("uri").takeIf { it.isNotBlank() }?.let { i.data = Uri.parse(it) }
                 o.optString("package").takeIf { it.isNotBlank() }?.let { i.setPackage(it) }
-                val ok = runCatching { ctx.startActivity(i) }.isSuccess
-                delay(900)
+                val ok = runCatching { ctx.also { com.demon.nothingassistant.access.markAction() }.startActivity(i) }.isSuccess
+                settle(900)
                 return Out(if (ok) "started $act" else "that intent isn't available")
             }
             "shell" -> {

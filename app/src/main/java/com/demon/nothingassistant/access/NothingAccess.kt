@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 /**
  * Optional screen control. Everything goes through accessibility node actions (click, scroll, set text),
@@ -43,7 +44,56 @@ class NothingAccess : AccessibilityService() {
         }
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    // ---- Screen events: the loop wakes when the screen changes instead of sleeping a fixed time ----
+    @Volatile var eventCount = 0L
+        private set
+    @Volatile private var lastEventAt = 0L
+
+    /** Event count taken the moment the last action (tap, key, text, launch) was sent: [settle] measures from here. */
+    @Volatile var actMark = 0L
+        private set
+
+    private val ticks = kotlinx.coroutines.flow.MutableSharedFlow<Long>(
+        replay = 0, extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+    )
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.packageName == packageName) return // our own windows (panel, bubble) are not the app being driven
+        eventCount++
+        lastEventAt = android.os.SystemClock.uptimeMillis()
+        rootsAt = 0L // anything read before this event is stale
+        ticks.tryEmit(eventCount)
+    }
+
+    /** Suspends until the screen reports another event after [seen], or [ms] pass. Returns at once if one already happened. */
+    suspend fun awaitChange(seen: Long, ms: Long) {
+        if (ms <= 0 || eventCount != seen) return
+        kotlinx.coroutines.withTimeoutOrNull(ms) { ticks.first { it != seen } }
+    }
+
+    /**
+     * Returns as soon as the screen has changed and then been quiet for [quietMs] (the page finished loading or animating),
+     * or when nothing has happened at all within [firstEventMs], or after [maxMs]. [since] is the event count from just before the action.
+     * It wakes on the event itself, so a quick tap on a fast screen returns in about [quietMs]; a busy screen is waited for, up to [maxMs].
+     */
+    suspend fun awaitSettled(since: Long = eventCount, maxMs: Long = 1500, quietMs: Long = 120, firstEventMs: Long = 320) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        while (eventCount == since) {
+            val left = firstEventMs - (android.os.SystemClock.uptimeMillis() - t0)
+            if (left <= 0) return
+            awaitChange(since, left)
+        }
+        while (true) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val total = maxMs - (now - t0)
+            val quietLeft = quietMs - (now - lastEventAt)
+            if (total <= 0 || quietLeft <= 0) return
+            awaitChange(eventCount, minOf(quietLeft, total))
+        }
+    }
+
+    /** Called by every action: remembers where the event count stood, so a later [settle] knows what is new. */
+    internal fun markAct() { actMark = eventCount }
 
     override fun onInterrupt() {}
 
@@ -67,12 +117,12 @@ class NothingAccess : AccessibilityService() {
     private var rootsCache: List<AccessibilityNodeInfo> = emptyList()
 
     /** Forget the quick copy of the screen: called after every action, so the next look is always fresh. */
-    fun fresh() { rootsAt = 0L }
+    fun fresh() { rootsAt = 0L; markAct() }
 
     private fun roots(includeOwn: Boolean = false): List<AccessibilityNodeInfo> {
-        // Polling loops ask many times a second; one refreshed copy is good for about a tenth of a second.
+        // Polling loops ask many times a second; one refreshed copy is good for under a fifth of a second, and any screen event throws it away.
         val nowMs = android.os.SystemClock.uptimeMillis()
-        if (!includeOwn && nowMs - rootsAt < 110 && rootsCache.isNotEmpty()) return rootsCache
+        if (!includeOwn && nowMs - rootsAt < 180 && rootsCache.isNotEmpty()) return rootsCache
         val out = ArrayList<AccessibilityNodeInfo>()
         runCatching {
             val ws = (windows ?: emptyList()).sortedWith(compareByDescending<android.view.accessibility.AccessibilityWindowInfo> { it.isActive }.thenByDescending { it.layer })
@@ -120,31 +170,39 @@ class NothingAccess : AccessibilityService() {
                     val l = labelOf(n)
                     if (l.isNotEmpty()) {
                         for (w in wanted) {
-                            val score = when {
+                            val base = when {
                                 l == w -> 3
                                 l.startsWith(w) -> 2
                                 l.contains(w) && l.length < w.length + 24 -> 1
                                 else -> 0
                             }
-                            if (score > bestScore) { best = n; bestScore = score }
+                            if (base > 0) {
+                                // Among equally good text matches, the thing that can really be pressed wins over a plain label or a field,
+                                // so "Display" taps the Display row, not the page title that happens to say Display.
+                                val bonus = (if (n.isClickable || pressableAbove(n)) 3 else 0) + (if (n.isEnabled) 1 else 0) - (if (n.isEditable) 2 else 0)
+                                val score = base * 10 + bonus
+                                if (score > bestScore) { best = n; bestScore = score }
+                            }
                         }
                     }
                 }
-                bestScore == 3
+                bestScore >= 34
             }
-            if (bestScore == 3) break
+            if (bestScore >= 34) break
         }
         return best
     }
 
-    /** Waits (polling every 60 ms) until one of [labels] shows up. */
+    /** Waits until one of [labels] shows up: looks at once, then again on every screen event (and at least every 150 ms). */
     suspend fun waitFind(labels: List<String>, timeoutMs: Long = 2500): AccessibilityNodeInfo? {
-        val end = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < end) {
+        val end = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (true) {
+            val seen = eventCount
             find(labels)?.let { return it }
-            delay(60)
+            val left = end - android.os.SystemClock.uptimeMillis()
+            if (left <= 0) return null
+            awaitChange(seen, minOf(left, 150))
         }
-        return null
     }
 
     /** Scrolls the first scrollable list until [labels] appears: forward first, then back, so a long page is searched directly. */
@@ -182,12 +240,14 @@ class NothingAccess : AccessibilityService() {
     suspend fun scrollStep(forward: Boolean): Boolean {
         val dir = if (forward) "down" else "up"
         val before = signature()
+        val c0 = eventCount
         if (scrollDirNode(dir)) {
-            delay(260)
+            awaitSettled(c0, maxMs = 420, quietMs = 90, firstEventMs = 200)
             if (signature() != before) return true
         }
+        val c1 = eventCount
         swipe(if (forward) "up" else "down")
-        delay(420)
+        awaitSettled(c1, maxMs = 600, quietMs = 100, firstEventMs = 300)
         return signature() != before
     }
 
@@ -222,6 +282,18 @@ class NothingAccess : AccessibilityService() {
         return tapCentre(n)
     }
 
+    /** True when one of the few parents above [n] is a button/row of its own (not a container of many buttons). */
+    private fun pressableAbove(n: AccessibilityNodeInfo): Boolean {
+        var p = n.parent
+        var i = 0
+        while (p != null && i < 4) {
+            if (p.isClickable && p.isEnabled && countClickable(p, 0) < 4) return true
+            p = p.parent
+            i++
+        }
+        return false
+    }
+
     private fun countClickable(n: AccessibilityNodeInfo, depth: Int): Int {
         if (depth > 4) return 0
         var k = 0
@@ -252,6 +324,35 @@ class NothingAccess : AccessibilityService() {
         tapAt(c.first, c.second)
         delay(450)
         return true
+    }
+
+    /**
+     * Clicks and then LOOKS: polls for up to ~0.9 s for the screen (or the control's checked/selected state) to change.
+     * If nothing changes, taps the control's real position once, but only if it is still where it was (so a slow page is never tapped twice by mistake).
+     * Returns 1 = something changed, 0 = nothing visibly changed, -1 = the click could not be made at all.
+     */
+    suspend fun clickChecked(n: AccessibilityNodeInfo): Int {
+        val before = signature()
+        val state0 = runCatching { n.isChecked to n.isSelected }.getOrNull()
+        val where = Rect().also { n.getBoundsInScreen(it) }
+        val sw0 = switchState(n)
+        val c0 = eventCount
+        if (!click(n)) return -1
+        suspend fun changed(ms: Long, since: Long): Boolean {
+            awaitSettled(since = since, maxMs = ms + 350, quietMs = 120, firstEventMs = ms.coerceAtMost(450))
+            if (signature() != before) return true
+            if (runCatching { n.refresh(); (n.isChecked to n.isSelected) != state0 }.getOrDefault(false)) return true
+            return sw0 != null && switchState(n) != sw0
+        }
+        if (changed(650, c0)) return 1
+        // A switch row that shows no change is left alone: tapping it again could flip it back.
+        if (sw0 != null) return 0
+        val still = runCatching { n.refresh() && n.isVisibleToUser && Rect().also { n.getBoundsInScreen(it) } == where }.getOrDefault(false)
+        if (!still) return 0
+        val c = centre(n) ?: return 0
+        val c1 = eventCount
+        tapAt(c.first, c.second)
+        return if (changed(650, c1)) 1 else 0
     }
 
     private fun tapCentre(n: AccessibilityNodeInfo): Boolean {
@@ -589,12 +690,14 @@ class NothingAccess : AccessibilityService() {
 
     /** A visible editable field (the one to type into), after a short wait. */
     suspend fun waitEditable(ms: Long = 1500): AccessibilityNodeInfo? {
-        val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end) {
+        val end = android.os.SystemClock.uptimeMillis() + ms
+        while (true) {
+            val seen = eventCount
             findEditable()?.let { return it }
-            delay(60)
+            val left = end - android.os.SystemClock.uptimeMillis()
+            if (left <= 0) return null
+            awaitChange(seen, minOf(left, 150))
         }
-        return null
     }
 
     /** Best on-screen text matching [query]: exact beats starts-with beats contains; the text box itself is ignored. */
@@ -840,3 +943,17 @@ class NothingAccess : AccessibilityService() {
             .maxByOrNull { it.rect.width() }?.label.orEmpty()
     }
 }
+
+/**
+ * Waits for the screen to react to the last action and calm down, never longer than [maxMs]: the event-driven replacement for a fixed pause.
+ * Without screen control it simply waits [maxMs] / 2.
+ */
+suspend fun settle(maxMs: Long) {
+    val svc = NothingAccess.instance
+    if (svc == null) { delay(maxMs / 2); return }
+    val first = (maxMs * 6 / 10).coerceIn(220L, 900L)
+    svc.awaitSettled(svc.actMark, maxMs = maxMs, quietMs = 110, firstEventMs = first)
+}
+
+/** Call right before launching an app or page: [settle] then waits for what that launch changes on screen. */
+fun markAction() { NothingAccess.instance?.markAct() }

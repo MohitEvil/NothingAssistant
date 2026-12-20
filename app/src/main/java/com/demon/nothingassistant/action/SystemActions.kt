@@ -237,10 +237,51 @@ class SystemActions(context: Context) {
         else ActionResult.Success("Today you have: " + lines.joinToString(". ") + ".")
     }
 
-    fun addEvent(title: String): ActionResult {
+    fun addEvent(title: String, beginMs: Long = 0L): ActionResult {
+        val label = title.ifBlank { "New event" }
+        val whenText = if (beginMs > 0) SimpleDateFormat("EEEE d MMMM 'at' h:mm a", Locale.getDefault()).format(java.util.Date(beginMs)) else ""
+        // With calendar access, a dated event is simply added; no form to fill in.
+        if (beginMs > 0 && has(android.Manifest.permission.WRITE_CALENDAR) && has(android.Manifest.permission.READ_CALENDAR)) {
+            val calId = runCatching {
+                resolver.query(
+                    CalendarContract.Calendars.CONTENT_URI,
+                    arrayOf(CalendarContract.Calendars._ID),
+                    CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL + ">=? AND " + CalendarContract.Calendars.VISIBLE + "=1",
+                    arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
+                    CalendarContract.Calendars.IS_PRIMARY + " DESC"
+                )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+            }.getOrNull()
+            if (calId != null) {
+                val v = android.content.ContentValues().apply {
+                    put(CalendarContract.Events.CALENDAR_ID, calId)
+                    put(CalendarContract.Events.TITLE, label)
+                    put(CalendarContract.Events.DTSTART, beginMs)
+                    put(CalendarContract.Events.DTEND, beginMs + 3_600_000L)
+                    put(CalendarContract.Events.EVENT_TIMEZONE, java.util.TimeZone.getDefault().id)
+                    put(CalendarContract.Events.HAS_ALARM, 1)
+                }
+                val uri = runCatching { resolver.insert(CalendarContract.Events.CONTENT_URI, v) }.getOrNull()
+                val id = uri?.lastPathSegment?.toLongOrNull()
+                if (id != null) {
+                    runCatching {
+                        resolver.insert(CalendarContract.Reminders.CONTENT_URI, android.content.ContentValues().apply {
+                            put(CalendarContract.Reminders.EVENT_ID, id)
+                            put(CalendarContract.Reminders.MINUTES, 10)
+                            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                        })
+                    }
+                    return ActionResult.Success("Added “$label” to your calendar for $whenText, with a reminder 10 minutes before.")
+                }
+            }
+        }
         val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
         if (title.isNotBlank()) intent.putExtra(CalendarContract.Events.TITLE, title)
-        return if (launchOk(intent)) ActionResult.Success(if (title.isBlank()) "Here's a new event." else "New event: $title. Pick a time and save.")
+        if (beginMs > 0) intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMs).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, beginMs + 3_600_000L)
+        return if (launchOk(intent)) ActionResult.Success(
+            if (title.isBlank()) "Here's a new event."
+            else if (beginMs > 0) "New event: $title, $whenText. Tap save to keep it."
+            else "New event: $title. Pick a time and save."
+        )
         else ActionResult.Failure("No calendar app found.")
     }
 
@@ -346,7 +387,7 @@ class SystemActions(context: Context) {
 
     private fun launchOk(intent: Intent): Boolean = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(intent)
+        app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent)
         true
     } catch (e: ActivityNotFoundException) {
         false

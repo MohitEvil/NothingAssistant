@@ -3,6 +3,7 @@ package com.demon.nothingassistant.action
 import android.content.Context
 import android.graphics.Rect
 import com.demon.nothingassistant.access.NothingAccess
+import com.demon.nothingassistant.access.settle
 import com.demon.nothingassistant.access.Ocr
 import com.demon.nothingassistant.access.ScreenMemory
 import com.demon.nothingassistant.debug.AppLog
@@ -114,7 +115,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
         if (name.isBlank() && kind == Targeting.Kind.ANY && c.nth == null && c.region == null) return ActionResult.Failure("Which one should I ${verb(c.act)}?")
         AppLog.d("ui", "smart '$name' kind=$kind nth=${c.nth} region=${c.region} act=${c.act}")
         var found = locate(svc, name, kind, c.nth, c.region, if (pronoun) mem!!.rect else null)
-        if (found is Loc.None) { delay(800); found = locate(svc, name, kind, c.nth, c.region, if (pronoun) mem!!.rect else null) } // the screen may still be loading
+        if (found is Loc.None) { svc.awaitChange(svc.eventCount, 700); found = locate(svc, name, kind, c.nth, c.region, if (pronoun) mem!!.rect else null) } // the screen may still be loading
         return when (val loc = found) {
             is Loc.One -> act(svc, loc.c, c.act, approved = c.approved)
             is Loc.Many -> ask(svc, loc.list, c, name.ifBlank { target }, -1)
@@ -266,7 +267,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
                 while (steps-- > 0) {
                     val before = svc.signature()
                     svc.scrollDir(dir)
-                    delay(150)
+                    settle(150)
                     if (svc.signature() == before) break
                     look()?.let { return it }
                 }
@@ -319,7 +320,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
 
     /** A confirmation popup after a tap: pressed for you if harmless, asked about first if it sounds destructive. Null = no popup. */
     private suspend fun popup(svc: NothingAccess): ActionResult? {
-        delay(350)
+        settle(350)
         val all = svc.candidates()
         val btns = all.filter { it.clickable }
         if (btns.none { NothingAccess.norm(it.label) == "cancel" }) return null
@@ -328,7 +329,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
         if (Guardian.isRisky(text) || Regex("reset|erase|wipe|format|uninstall|sign out|log out|forget|delete|remove|clear", RegexOption.IGNORE_CASE).containsMatchIn(text))
             return Guardian.ask(svc, ok.label, Command.UiSmart(ok.label, ScreenAct.TAP, approved = true))
         svc.click(ok.node)
-        delay(500)
+        settle(500)
         return ActionResult.Success("")
     }
 
@@ -347,16 +348,16 @@ class SmartUi(private val ui: UiControl, context: Context) {
                 val radio = radioIn(svc, band)
                 if (radio == true) return ActionResult.Success("“$label” is already selected.")
                 val clicked = svc.click(c.node)
-                delay(500)
+                settle(500)
                 var ok: Boolean = if (radio == null) clicked else (radioIn(svc, band) == true)
                 if (radio == false && !ok) {
                     // The click was accepted but the choice did not change: touch it the way a finger would.
                     svc.tapAt(band.exactCenterX(), band.exactCenterY())
-                    delay(550)
+                    settle(550)
                     ok = radioIn(svc, band) == true || svc.signature() != before
                     if (!ok) {
                         svc.candidates().firstOrNull { it.checkable && abs(it.rect.centerY() - band.centerY()) < band.height() / 2 + 12 && it.node.className?.contains("Radio") == true }
-                            ?.let { r -> svc.tapAt(r.hit.exactCenterX(), r.hit.exactCenterY()); delay(550); ok = radioIn(svc, band) == true }
+                            ?.let { r -> svc.tapAt(r.hit.exactCenterX(), r.hit.exactCenterY()); settle(550); ok = radioIn(svc, band) == true }
                     }
                 }
                 if (!ok) return ActionResult.Failure("I tapped “$label” but it didn't take effect. Tell me what to tap instead.")
@@ -372,7 +373,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
             ScreenAct.DOUBLE -> if (svc.centre(c.node)?.let { svc.doubleTapAt(it.first, it.second) } == true) ActionResult.Success("Double tapped “$label”.") else ActionResult.Failure("I couldn't double tap “$label”.")
             ScreenAct.DELETE -> {
                 svc.longClick(c.node)
-                delay(650)
+                settle(650)
                 val del = svc.find(listOf("Delete", "Remove", "Delete chat", "Delete for me", "Move to trash", "Trash", "Delete message", "Clear chat"))
                 if (del != null && svc.click(del)) ActionResult.Success("Pressed delete on “$label”. If the app asks, confirm there.")
                 else ActionResult.Failure("I held “$label” but couldn't see a delete option. Tell me what to tap.")
@@ -448,13 +449,13 @@ class SmartUi(private val ui: UiControl, context: Context) {
             if (on != null && state == on) return ActionResult.Success("“$name” is already ${if (on) "on" else "off"}.")
             ScreenMemory.remember(name, c.hit, svc.frontPackage())
             if (!svc.click(ctl.node)) return ActionResult.Failure("I couldn't switch “$name”.")
-            delay(320)
+            settle(320)
             fun now(): Boolean? { return if (runCatching { ctl.node.refresh() }.getOrDefault(false)) runCatching { ctl.node.isChecked }.getOrNull() else null }
             var cur = now()
             if (cur == state) {
                 // The node action did nothing: press the real spot on the switch.
                 svc.centre(ctl.node)?.let { svc.tapAt(it.first, it.second) }
-                delay(360)
+                settle(360)
                 cur = now()
             }
             if (cur == null) return ActionResult.Success("I switched “$name”, but I couldn't confirm the new state.")
@@ -469,7 +470,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
         val titleBefore = svc.topTitle()
         ScreenMemory.remember(name, c.hit, svc.frontPackage())
         if (!svc.click(c.node)) return ActionResult.Failure("I couldn't press “$name”.")
-        delay(480)
+        settle(480)
         val onWords = listOf("on", "enable", "enabled", "turn on", "allow", "always", "yes", "ok")
         val offWords = listOf("off", "disable", "disabled", "turn off", "don't allow", "never", "no")
         fun option(words: List<String>): NothingAccess.Cand? = svc.candidates().firstOrNull { it.label.trim().trim('.', '!').lowercase() in words && (it.clickable || it.checkable) }
@@ -477,7 +478,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
         if (on != null) {
             val opt = option(if (on) onWords else offWords)
             if (opt != null && svc.click(opt.node)) {
-                delay(380)
+                settle(380)
                 com.demon.nothingassistant.ai.Mem.learnHow("settings", "“$name” opens a list; choose ${if (on) "On" else "Off"}.")
                 return ActionResult.Success("“$name” is now ${if (on) "on" else "off"}.")
             }
@@ -488,12 +489,12 @@ class SmartUi(private val ui: UiControl, context: Context) {
             val st = runCatching { sw.node.isChecked }.getOrDefault(false)
             val want = on ?: !st
             if (st != want) {
-                svc.click(sw.node); delay(320)
+                svc.click(sw.node); settle(320)
                 runCatching { sw.node.refresh() }
-                if (runCatching { sw.node.isChecked }.getOrDefault(st) == st) { svc.centre(sw.node)?.let { svc.tapAt(it.first, it.second) }; delay(340); runCatching { sw.node.refresh() } }
+                if (runCatching { sw.node.isChecked }.getOrDefault(st) == st) { svc.centre(sw.node)?.let { svc.tapAt(it.first, it.second) }; settle(340); runCatching { sw.node.refresh() } }
             }
             val fin = runCatching { sw.node.isChecked }.getOrDefault(st)
-            svc.global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); delay(250)
+            svc.global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); settle(250)
             if (fin != want) return ActionResult.Failure("I opened “$name” but couldn't change its switch.")
             com.demon.nothingassistant.ai.Mem.learnHow("settings", "“$name” opens its own page; the switch is at the top of it.")
             return ActionResult.Success("“$name” is now ${if (fin) "on" else "off"}.")
@@ -517,11 +518,11 @@ class SmartUi(private val ui: UiControl, context: Context) {
             if (!did) {
                 // Nothing reports itself scrollable here: drag the page and see whether it moved.
                 svc.scrollDirGesture(c.dir)
-                delay(450)
+                settle(450)
                 did = svc.signature() != before
                 if (!did) { edge = true; break }
             } else {
-                delay(if (c.keep) 260 else 200)
+                settle(if (c.keep) 260 else 200)
                 // The action said yes: only stop if the page really did not change twice in a row.
                 if (svc.signature() == before) { if (++stuck >= 2) { edge = true; break } } else stuck = 0
             }
@@ -551,22 +552,22 @@ class SmartUi(private val ui: UiControl, context: Context) {
                 val hit = all.firstOrNull { it.clickable && Targeting.score(n, it.label) >= 96 }
                 if (hit != null && svc.click(hit.node)) return n
             }
-            delay(150)
+            settle(150)
         }
         return null
     }
 
     private suspend fun playRandom(svc: NothingAccess, c: Command.UiPlayRandom): ActionResult {
-        delay(600)
+        settle(600)
         if (!c.video) {
             // Some players open on another tab: go to the songs first, then shuffle.
-            clickFirstOf(svc, listOf("Songs", "Tracks", "All songs", "Library"), 700)?.let { delay(450) }
+            clickFirstOf(svc, listOf("Songs", "Tracks", "All songs", "Library"), 700)?.let { settle(450) }
             val did = clickFirstOf(svc, listOf("Shuffle all", "Shuffle play", "Shuffle songs", "Shuffle", "Play all", "Play random", "Random", "Play"), 2200)
             if (did != null) return ActionResult.Success("Playing something for you.")
         }
         val end = System.currentTimeMillis() + 3200
         var row: android.view.accessibility.AccessibilityNodeInfo? = null
-        while (System.currentTimeMillis() < end && row == null) { row = svc.firstBigResult(); if (row == null) delay(200) }
+        while (System.currentTimeMillis() < end && row == null) { val seen = svc.eventCount; row = svc.firstBigResult(); if (row == null) svc.awaitChange(seen, 200) }
         val r = row ?: return ActionResult.Failure("I opened the app but couldn't find something to play. Tell me what to tap.")
         return if (svc.click(r)) ActionResult.Success(if (c.video) "Playing a video." else "Playing a song.") else ActionResult.Failure("I couldn't start anything. Tell me what to tap.")
     }
@@ -580,18 +581,18 @@ class SmartUi(private val ui: UiControl, context: Context) {
             return@withContext ActionResult.Success("Opening the Play Store for $name. Tap Install.") { runCatching { app.startActivity(intent) } }
         }
         ui.clearWay(svc)
-        if (runCatching { app.startActivity(intent) }.isFailure) return@withContext ActionResult.Failure("I couldn't open the Play Store.")
-        delay(1800)
+        if (runCatching { app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent) }.isFailure) return@withContext ActionResult.Failure("I couldn't open the Play Store.")
+        settle(1800)
         // The app's card in the results.
         var hit: NothingAccess.Cand? = null
         val end = System.currentTimeMillis() + 4500
         while (System.currentTimeMillis() < end && hit == null) {
             hit = svc.candidates().filter { it.clickable && !it.editable && Targeting.score(name, it.label) >= 70 }.maxByOrNull { Targeting.score(name, it.label) }
-            if (hit == null) delay(250)
+            if (hit == null) svc.awaitChange(svc.eventCount, 250)
         }
         val node = hit?.node ?: svc.firstBigResult() ?: return@withContext ActionResult.Failure("I opened the Play Store but couldn't see $name. Tell me which result to tap.")
         svc.click(node)
-        delay(1500)
+        settle(1500)
         val done = clickFirstOf(svc, listOf("Install", "Get"), 5000)
         if (done != null) return@withContext ActionResult.Success("Installing $name.")
         if (svc.candidates().any { it.clickable && Targeting.score("Open", it.label) >= 96 }) return@withContext ActionResult.Success("$name is already installed.")

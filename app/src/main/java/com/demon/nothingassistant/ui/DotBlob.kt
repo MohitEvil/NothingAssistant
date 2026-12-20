@@ -35,7 +35,7 @@ private fun sphere(n: Int): Pts {
 
 /**
  * The Nothing blob: a liquid 3D ball made of dots. It turns in space, its skin ripples with the voice, and it is lit from one side,
- * so the near side is big and bright, the far side small and faint, with a soft glow and a highlight on top. Siri's feel, drawn in Nothing's dots.
+ * so the near side is big and bright, the far side small and faint, with a soft glow and a highlight on top..
  */
 @Composable
 fun DotBlob(
@@ -99,7 +99,7 @@ fun DotBlob(
             base * 2.3f, c
         )
 
-        // Siri-style aurora: soft coloured lights drifting around the ball, brighter the more it is doing something.
+        // Aurora: soft coloured lights drifting around the ball, brighter the more it is doing something.
         val activity = when (state) {
             AssistantState.IDLE -> 0.12f
             AssistantState.LISTENING -> 0.35f + 0.65f * amp

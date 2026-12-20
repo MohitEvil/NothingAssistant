@@ -531,6 +531,14 @@ private fun AssistPage(settings: Settings, voice: VoiceHub, palette: GlyphPalett
         ToggleRow("AI sees the screen", "For things on screen, a screenshot goes to the AI so it can tap and type correctly", settings.aiVision, palette) { settings.setAiVision(it) }
         Divider(palette)
         ToggleRow("Stay the default assistant", "Put me back as the default digital assistant after a restart, instead of Gemini", settings.keepAssistant, palette) { settings.setKeepAssistant(it) }
+        Divider(palette)
+        val langCtx = androidx.compose.ui.platform.LocalContext.current
+        val langPrefs = remember { langCtx.getSharedPreferences("voice_guard", android.content.Context.MODE_PRIVATE) }
+        var matchLang by remember { mutableStateOf(langPrefs.getBoolean("edge_auto_lang", true)) }
+        ToggleRow("Match the voice to the language", "Edge voices: speak Hindi, Spanish, Arabic and so on in a voice of that language, same gender as the one you chose", matchLang, palette) {
+            matchLang = it
+            langPrefs.edit().putBoolean("edge_auto_lang", it).apply()
+        }
     }
     Spacer(Modifier.height(10.dp))
     Text(if (isDefault) "Nothing Assistant is the default digital assistant now." else "Nothing Assistant is not the default assistant right now.", color = palette.muted, fontSize = 12.sp)

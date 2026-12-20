@@ -171,6 +171,7 @@ class ActionEngine(context: Context) {
         is Command.KeepAwake -> keepAwake(cmd.minutes)
         is Command.AddMacro -> addMacro(cmd.macro)
         is Command.MacroManage -> manageMacros(cmd)
+        is Command.Checklist -> checklist(cmd)
         is Command.AskMessage -> { com.demon.nothingassistant.intent.DictState.ask(cmd.contact, cmd.app); ActionResult.Success("What should I say to ${cmd.contact}?") }
         is Command.AppSearch -> appSearch(cmd)
         is Command.SmartSearch -> smartSearch(cmd)
@@ -294,7 +295,7 @@ class ActionEngine(context: Context) {
         Command.LockScreen -> system.lock()
         is Command.Notifications -> system.notifications(cmd.clear)
         Command.Agenda -> system.agenda()
-        is Command.AddEvent -> system.addEvent(cmd.title)
+        is Command.AddEvent -> system.addEvent(cmd.title, cmd.beginMs)
         is Command.Email -> system.email(cmd.to, cmd.body)
         is Command.OpenUrl -> system.openUrl(cmd.url)
         Command.Wallpaper -> system.wallpaper()
@@ -319,6 +320,7 @@ class ActionEngine(context: Context) {
         }
         is Command.PlayMusic -> playMusic(cmd)
         is Command.Reminder -> reminder(cmd)
+        is Command.Checklist -> checklist(cmd)
         is Command.Toggle, is Command.SetValue, is Command.GlobalAction, is Command.UiTap,
         is Command.UiType, is Command.UiScroll, Command.ReadScreen, is Command.UiFind, is Command.UiSwipe, is Command.UiZoom,
         is Command.UiClip, is Command.UiScrollEdge, Command.UiEnter, is Command.UiSearch, is Command.UiSend, is Command.UiMessage,
@@ -852,6 +854,90 @@ class ActionEngine(context: Context) {
         return ActionResult.Success("Done. I'll $what ${m.whenText()}.")
     }
 
+    // ---- Checklists ----
+
+    private fun listText(l: com.demon.nothingassistant.auto.Checklists.Lst, onlyOpen: Boolean = false): String {
+        val open = l.items.filter { !it.done }
+        val done = l.items.filter { it.done }
+        if (l.items.isEmpty()) return "Your ${l.name} list is empty."
+        val sb = StringBuilder()
+        if (open.isEmpty()) sb.append("Everything on your ${l.name} list is done.")
+        else sb.append("${l.name}: ${open.size} to do").append(if (done.isNotEmpty() && !onlyOpen) ", ${done.size} done:" else ":")
+        open.forEach { sb.append("\n- ").append(it.text) }
+        if (!onlyOpen && done.isNotEmpty()) { sb.append("\n\nDone:"); done.forEach { sb.append("\n- ").append(it.text) } }
+        return sb.toString()
+    }
+
+    private fun checklist(c: Command.Checklist): ActionResult {
+        val cl = com.demon.nothingassistant.auto.Checklists
+        fun nm(l: com.demon.nothingassistant.auto.Checklists.Lst) = l.name
+        fun ask(items: List<String>) = items.joinToString(", ").ifBlank { "that" }
+        return when (c.op) {
+            "CREATE" -> {
+                val name = c.list.ifBlank { cl.DEFAULT }
+                if (c.items.isEmpty()) {
+                    if (cl.find(app, name)?.let { cl.key(it.name) == cl.key(name) } == true) ActionResult.Success("You already have a ${cl.display(name)} list. Say: add milk to my ${cl.display(name).lowercase()} list.")
+                    else { cl.add(app, name, emptyList()); ActionResult.Success("Started your ${cl.display(name)} list. Tell me what to put on it.") }
+                } else {
+                    val (l, added, _) = cl.add(app, name, c.items)
+                    ActionResult.Success("Your ${nm(l)} list is ready with ${added.size} ${if (added.size == 1) "item" else "items"}: ${added.joinToString(", ")}.")
+                }
+            }
+            "ADD" -> {
+                val (l, added, dup) = cl.add(app, c.list, c.items)
+                val say = when {
+                    added.isNotEmpty() && dup.isEmpty() -> "Added ${added.joinToString(", ")} to your ${nm(l)} list. It has ${l.items.size} now."
+                    added.isNotEmpty() -> "Added ${added.joinToString(", ")} to your ${nm(l)} list. ${dup.joinToString(", ")} ${if (dup.size == 1) "was" else "were"} already there."
+                    else -> "${dup.joinToString(", ")} ${if (dup.size == 1) "is" else "are"} already on your ${nm(l)} list."
+                }
+                ActionResult.Success(say)
+            }
+            "READ", "LEFT" -> {
+                val l = cl.find(app, c.list)
+                if (l == null) {
+                    val all = cl.all(app)
+                    if (c.list.isBlank() || all.isEmpty()) ActionResult.Failure("You don't have a list yet. Say: make a shopping list with milk and eggs.")
+                    else ActionResult.Failure("I don't have a ${cl.display(c.list)} list. You have: ${all.joinToString(", ") { it.name }}.")
+                } else ActionResult.Success(listText(l, onlyOpen = c.op == "LEFT"))
+            }
+            "LISTS" -> {
+                val all = cl.all(app)
+                if (all.isEmpty()) ActionResult.Success("You have no lists yet. Say: make a shopping list with milk and eggs.")
+                else ActionResult.Success("Your lists:\n" + all.joinToString("\n") { "- ${it.name}: ${it.items.count { i -> !i.done }} to do" })
+            }
+            "TICK", "UNTICK" -> {
+                val on = c.op == "TICK"
+                val (l, hit) = cl.mark(app, c.list, c.items, on)
+                if (l == null || hit.isEmpty()) ActionResult.Failure("I couldn't find ${ask(c.items)} on ${if (c.list.isBlank()) "your lists" else "your ${cl.display(c.list)} list"}.")
+                else {
+                    val left = l.items.count { !it.done }
+                    ActionResult.Success(
+                        if (!on) "Put ${hit.joinToString(", ")} back on your ${nm(l)} list."
+                        else if (left == 0) "Ticked off ${hit.joinToString(", ")}. That's everything on your ${nm(l)} list done."
+                        else "Ticked off ${hit.joinToString(", ")}. $left left on ${nm(l)}."
+                    )
+                }
+            }
+            "REMOVE" -> {
+                val (l, gone) = cl.remove(app, c.list, c.items)
+                if (l == null || gone.isEmpty()) ActionResult.Failure("I couldn't find ${ask(c.items)} on ${if (c.list.isBlank()) "your lists" else "your ${cl.display(c.list)} list"}.")
+                else ActionResult.Success("Removed ${gone.joinToString(", ")} from your ${nm(l)} list.")
+            }
+            "CLEAR_DONE" -> {
+                val (l, n) = cl.clearDone(app, c.list)
+                if (l == null) ActionResult.Failure("I couldn't find that list.")
+                else if (n == 0) ActionResult.Success("Nothing on your ${nm(l)} list is ticked off yet.")
+                else ActionResult.Success("Cleared $n done ${if (n == 1) "item" else "items"} from your ${nm(l)} list.")
+            }
+            "DELETE" -> {
+                val l = cl.find(app, c.list) ?: return ActionResult.Failure("I couldn't find that list.")
+                ActionResult.Confirm("Delete list", "Delete your ${l.name} list and its ${l.items.size} items?", "Delete your ${l.name} list, with ${l.items.size} items?", Command.Checklist("DELETE_NOW", l.name), "Okay, I'll keep it.", declineAsFailure = false)
+            }
+            "DELETE_NOW" -> if (cl.delete(app, c.list)) ActionResult.Success("Deleted your ${cl.display(c.list)} list.") else ActionResult.Failure("I couldn't find that list.")
+            else -> ActionResult.Failure("I didn't get that.")
+        }
+    }
+
     private fun manageMacros(c: Command.MacroManage): ActionResult {
         val all = com.demon.nothingassistant.auto.MacroStore.all(app)
         fun drop(m: com.demon.nothingassistant.auto.Macro) {
@@ -925,7 +1011,7 @@ class ActionEngine(context: Context) {
 
     private fun launch(intent: Intent): Boolean = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(intent)
+        app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent)
         true
     } catch (e: ActivityNotFoundException) {
         false

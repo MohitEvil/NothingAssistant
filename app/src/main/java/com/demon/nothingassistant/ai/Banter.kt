@@ -19,7 +19,7 @@ object Banter {
         return c
     }
 
-    // ---- What the person tells me about themselves (kept on the phone only), in the spirit of PyBot's "said fact back" ----
+    // ---- What the person tells me about themselves (kept on the phone only), echoed back when asked ----
 
     private var prefs: android.content.SharedPreferences? = null
     private val facts = HashMap<String, String>()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.demon.nothingassistant.access.NothingAccess
+import com.demon.nothingassistant.access.settle
 import com.demon.nothingassistant.debug.AppLog
 import com.demon.nothingassistant.intent.Command
 import kotlinx.coroutines.Dispatchers
@@ -75,8 +76,9 @@ class PlayStore(
     private suspend fun waitFront(svc: NothingAccess, ms: Long): Boolean {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) {
+            val seen = svc.eventCount
             if (svc.frontPackage() == store || svc.hasPackage(store)) return true
-            delay(150)
+            svc.awaitChange(seen, 120)
         }
         return false
     }
@@ -84,7 +86,7 @@ class PlayStore(
     private suspend fun waitPage(svc: NothingAccess, ms: Long): Page {
         val end = System.currentTimeMillis() + ms
         var p = readPage(svc)
-        while (System.currentTimeMillis() < end && p.state == St.UNKNOWN) { delay(300); p = readPage(svc) }
+        while (System.currentTimeMillis() < end && p.state == St.UNKNOWN) { val seen = svc.eventCount; svc.awaitChange(seen, 300); p = readPage(svc) }
         return p
     }
 
@@ -97,21 +99,22 @@ class PlayStore(
                 .map { it to Targeting.score(name, it.label) }
             val top = c.filter { it.second >= 86 }.maxByOrNull { it.second * 10 - it.first.hit.centerY() / 100 }
             if (top != null) { best = top.first; break }
-            delay(300)
+            val seen = svc.eventCount
+            svc.awaitChange(seen, 300)
         }
         val hit = best ?: return false
         svc.click(hit.node)
-        delay(1300)
+        settle(1300)
         return true
     }
 
     private suspend fun press(svc: NothingAccess, b: NothingAccess.Cand): Boolean {
         val before = readPage(svc).state
         svc.click(b.node)
-        delay(900)
+        settle(900)
         if (readPage(svc).state != before) return true
         svc.tapAt(b.hit.exactCenterX(), b.hit.exactCenterY()) // the click didn't register: touch it
-        delay(900)
+        settle(900)
         return readPage(svc).state != before
     }
 
@@ -165,15 +168,15 @@ class PlayStore(
         val label = have?.second ?: name.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
         val uri = if (pkg != null) Uri.parse("market://details?id=$pkg") else Uri.parse("market://search?q=${Uri.encode(name)}&c=apps")
         val intent = Intent(Intent.ACTION_VIEW, uri).setPackage(store).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { app.startActivity(intent) }.isFailure) return@withContext ActionResult.Failure("I couldn't open the Play Store.")
+        if (runCatching { app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent) }.isFailure) return@withContext ActionResult.Failure("I couldn't open the Play Store.")
         var shown = waitFront(svc, 5000) || svc.hasPackage(store)
         if (!shown) {
             // Launch again once; then carry on if the store's buttons are on screen, whichever window the phone calls "front".
-            runCatching { app.startActivity(intent) }
+            runCatching { app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent) }
             shown = waitFront(svc, 5000) || svc.hasPackage(store) || svc.find(listOf("Install", "Open", "Update", "Uninstall")) != null
         }
         AppLog.d("play", "store shown=$shown front=${svc.frontPackage()}")
-        delay(900)
+        settle(900)
         if (pkg == null && !openFromResults(svc, name)) return@withContext ActionResult.Failure("I searched the Play Store but couldn't see an app called $name. Tell me which result to open.")
         val page = waitPage(svc, 9000)
         AppLog.d("play", "$name pkg=$pkg state=${page.state}")

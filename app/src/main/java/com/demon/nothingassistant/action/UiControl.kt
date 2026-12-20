@@ -9,6 +9,7 @@ import android.provider.Settings
 import com.demon.nothingassistant.MainActivity
 import com.demon.nothingassistant.PanelActivity
 import com.demon.nothingassistant.access.NothingAccess
+import com.demon.nothingassistant.access.settle
 import com.demon.nothingassistant.access.Ocr
 import com.demon.nothingassistant.debug.AppLog
 import com.demon.nothingassistant.intent.AppOp
@@ -62,7 +63,7 @@ class UiControl(context: Context) {
 
     private fun launch(intent: Intent): Boolean = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        app.startActivity(intent)
+        app.also { com.demon.nothingassistant.access.markAction() }.startActivity(intent)
         true
     } catch (e: ActivityNotFoundException) {
         false
@@ -83,17 +84,17 @@ class UiControl(context: Context) {
     /** Makes sure the assistant's own window is out of the way so Back/Tap/Scroll reach the app underneath. */
     internal suspend fun clearWay(svc: NothingAccess) {
         if (PanelActivity.hide()) {
-            delay(300)
+            settle(300)
         } else if (MainActivity.resumed) {
             svc.global(AccessibilityService.GLOBAL_ACTION_HOME)
-            delay(380)
+            settle(380)
         }
     }
 
     private suspend fun back(svc: NothingAccess, times: Int) {
         repeat(times) {
             svc.global(AccessibilityService.GLOBAL_ACTION_BACK)
-            delay(140)
+            settle(140)
         }
     }
 
@@ -108,9 +109,10 @@ class UiControl(context: Context) {
         var depth = 0
         for (step in spec.path) {
             val n = svc.waitFind(step, 3000) ?: return@withContext ActionResult.Failure("I couldn't find ${step.first()} on this phone.")
+            val c0 = svc.eventCount
             svc.click(n)
             depth++
-            delay(260)
+            svc.awaitSettled(c0, maxMs = 1200, quietMs = 110, firstEventMs = 380)
         }
         val node = (if (spec.longPage) svc.scrollToFind(spec.labels) else svc.waitFind(spec.labels, 3000))
             ?: run {
@@ -124,8 +126,8 @@ class UiControl(context: Context) {
             return@withContext ActionResult.Success("${spec.name} is already ${if (want) "on" else "off"}.")
         }
         svc.click(node)
-        if (spec.confirm.isNotEmpty()) svc.waitFind(spec.confirm, 900)?.let { svc.click(it); delay(150) }
-        delay(240)
+        if (spec.confirm.isNotEmpty()) svc.waitFind(spec.confirm, 900)?.let { svc.click(it); settle(150) }
+        settle(240)
         val after = svc.find(spec.labels)?.let { svc.switchState(it) }
         back(svc, depth + 1)
         if (after != null && after != want) {
@@ -148,8 +150,8 @@ class UiControl(context: Context) {
                 return ActionResult.Success("Developer options are already ${if (want) "on" else "off"}.")
             }
             svc.click(sw)
-            delay(300)
-            svc.waitFind(listOf("OK", "Turn off"), 600)?.let { if (!want) { svc.click(it); delay(150) } }
+            settle(300)
+            svc.waitFind(listOf("OK", "Turn off"), 600)?.let { if (!want) { svc.click(it); settle(150) } }
             back(svc, 1)
             return ActionResult.Success("Developer options are now ${if (want) "on" else "off"}.")
         }
@@ -162,7 +164,7 @@ class UiControl(context: Context) {
             svc.click(build)
             delay(110)
         }
-        delay(300)
+        settle(300)
         return ActionResult.Success("I tapped Build number seven times. If your phone asks for your PIN or pattern, enter it and developer options will be on.")
     }
 
@@ -184,14 +186,14 @@ class UiControl(context: Context) {
                 if (row == null) return@withContext ActionResult.Failure("I couldn't find Smallest width. Are developer options on?")
                 svc.click(row)
                 svc.waitFind(listOf("dp"), 1500) // the dialog
-                delay(150)
+                settle(150)
                 if (!svc.setText(value)) {
                     back(svc, 1)
                     return@withContext ActionResult.Failure("I couldn't type into the Smallest width box.")
                 }
-                delay(120)
+                settle(120)
                 (svc.waitFind(listOf("OK", "Apply", "Set"), 1500))?.let { svc.click(it) }
-                delay(300)
+                settle(300)
                 back(svc, 1)
                 ActionResult.Success("Smallest width is now $value.")
             }
@@ -206,7 +208,7 @@ class UiControl(context: Context) {
                     svc.click(row)
                     val choice = svc.waitFind(option, 1500)
                     if (choice != null) svc.click(choice) else back(svc, 1)
-                    delay(180)
+                    settle(180)
                 }
                 back(svc, 1)
                 ActionResult.Success(
@@ -235,7 +237,7 @@ class UiControl(context: Context) {
                 }
                 svc.click(b)
                 svc.waitFind(listOf("OK", "Force stop"), 1500)?.let { svc.click(it) }
-                delay(200)
+                settle(200)
                 back(svc, 1)
                 ActionResult.Success("Stopped $label.")
             }
@@ -246,7 +248,7 @@ class UiControl(context: Context) {
                 val clear = svc.waitFind(listOf("Clear cache"), 2500)
                     ?: run { back(svc, 2); return@withContext ActionResult.Failure("I couldn't find Clear cache for $label.") }
                 svc.click(clear)
-                delay(250)
+                settle(250)
                 back(svc, 2)
                 ActionResult.Success("Cleared $label's cache.")
             }
@@ -258,7 +260,7 @@ class UiControl(context: Context) {
 
     suspend fun global(key: GlobalKey): ActionResult = withContext(Dispatchers.Default) {
         val svc = NothingAccess.instance ?: return@withContext needAccess("do that")
-        if (key == GlobalKey.BACK) clearWay(svc) else if (key != GlobalKey.HOME) PanelActivity.hide().also { if (it) delay(250) }
+        if (key == GlobalKey.BACK) clearWay(svc) else if (key != GlobalKey.HOME) PanelActivity.hide().also { if (it) settle(250) }
         val ok = when (key) {
             GlobalKey.BACK -> svc.global(AccessibilityService.GLOBAL_ACTION_BACK)
             GlobalKey.HOME -> svc.global(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -307,21 +309,21 @@ class UiControl(context: Context) {
         val i = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (!launch(i)) launch(Intent(Settings.ACTION_SETTINGS))
         val svc = NothingAccess.instance ?: return@withContext ActionResult.Success("I opened the page. Pick $name there. Turn on Accessibility and I'll do it for you next time.")
-        delay(1200)
+        settle(1200)
         var picked = false
         repeat(4) {
             val row = svc.waitFind(listOf(name), 2500)
             if (row != null) {
                 svc.clickSure(row)
                 picked = true
-                delay(500)
+                settle(500)
                 // "Make $name your default?" dialog
-                svc.waitFind(listOf("OK", "Set", "Yes", "Confirm", "Allow", "Agree"), 1800)?.takeIf { !it.isEditable }?.let { svc.click(it); delay(500) }
+                svc.waitFind(listOf("OK", "Set", "Yes", "Confirm", "Allow", "Agree"), 1800)?.takeIf { !it.isEditable }?.let { svc.click(it); settle(500) }
                 if (isSet() || (!mineName && picked)) return@withContext ActionResult.Success("Done. $name is now your default assistant.")
             } else {
                 // The first page only shows the current choice: open it.
-                svc.find(listOf("Default digital assistant app", "Digital assistant app", "Assist app", "Default assistant"))?.let { svc.clickSure(it); delay(900) }
-                    ?: Ocr.read(svc)?.firstOrNull { NothingAccess.norm(it.text).contains("digitalassistant") }?.let { l -> svc.tapAt(l.box.exactCenterX(), l.box.exactCenterY()); delay(900) }
+                svc.find(listOf("Default digital assistant app", "Digital assistant app", "Assist app", "Default assistant"))?.let { svc.clickSure(it); settle(900) }
+                    ?: Ocr.read(svc)?.firstOrNull { NothingAccess.norm(it.text).contains("digitalassistant") }?.let { l -> svc.tapAt(l.box.exactCenterX(), l.box.exactCenterY()); settle(900) }
             }
         }
         if (isSet() || (!mineName && picked)) ActionResult.Success("Done. $name is now your default assistant.")
@@ -333,9 +335,10 @@ class UiControl(context: Context) {
         val svc = NothingAccess.instance ?: return false
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end) {
+            val seen = svc.eventCount
             val n = svc.find(labels)?.takeIf { !it.isEditable }
             if (n != null) { svc.clickSure(n, expectChange = false); return true }
-            delay(450)
+            svc.awaitChange(seen, 300)
         }
         val keys = labels.map { NothingAccess.norm(it) }
         val line = Ocr.read(svc)?.firstOrNull { NothingAccess.norm(it.text) in keys }
@@ -347,7 +350,7 @@ class UiControl(context: Context) {
     suspend fun ensureSearchField(svc: NothingAccess): android.view.accessibility.AccessibilityNodeInfo? {
         // 1. A search box or a search icon in the accessibility tree.
         svc.waitSearch(1800)?.let { (node, isField) ->
-            if (isField) { svc.click(node); delay(150); svc.waitEditable(900)?.let { return it } }
+            if (isField) { svc.click(node); settle(150); svc.waitEditable(900)?.let { return it } }
             else {
                 svc.clickSure(node)
                 svc.waitEditable(1800)?.let { return it }
@@ -399,23 +402,26 @@ class UiControl(context: Context) {
         if (key in shutterWords) return@withContext takePhotoNow(svc, selfie = false, openCamera = false)
         lastTarget = target
 
-        fun act(n: android.view.accessibility.AccessibilityNodeInfo): Boolean = when (kind) {
-            TapKind.TAP -> svc.click(n)
+        // A tap that changes nothing on screen is reported honestly instead of "Tapped it".
+        var unsure = false
+        suspend fun act(n: android.view.accessibility.AccessibilityNodeInfo): Boolean = when (kind) {
+            TapKind.TAP -> { val r = svc.clickChecked(n); if (r == 0) unsure = true; r != -1 }
             TapKind.LONG -> svc.longClick(n)
             TapKind.DOUBLE -> svc.centre(n)?.let { svc.doubleTapAt(it.first, it.second) } ?: false
         }
-        val done = when (kind) { TapKind.TAP -> "Tapped $target."; TapKind.LONG -> "Held $target."; TapKind.DOUBLE -> "Double tapped $target." }
+        val done0 = when (kind) { TapKind.TAP -> "Tapped $target."; TapKind.LONG -> "Held $target."; TapKind.DOUBLE -> "Double tapped $target." }
+        fun doneMsg() = if (unsure) "I tapped $target, but I couldn't see anything change, so I'm not sure it worked." else done0
 
         if (isSearchLabel(target) || key == "search") {
             // After typing, "click search" means submit; before typing it means open the search box.
             val button = svc.find(listOf("Search")).takeIf { it != null && !it.isEditable }
-            if (button != null && kind == TapKind.TAP && svc.findEditable()?.text?.isNotEmpty() == true && svc.click(button)) return@withContext ActionResult.Success(done)
+            if (button != null && kind == TapKind.TAP && svc.findEditable()?.text?.isNotEmpty() == true && svc.click(button)) return@withContext ActionResult.Success(doneMsg())
             val f = svc.findEditable()
             if (f != null) {
                 if (kind == TapKind.TAP && f.text?.isNotEmpty() == true && svc.imeEnter()) return@withContext ActionResult.Success("Searching.")
-                if (act(f)) return@withContext ActionResult.Success(done)
+                if (act(f)) return@withContext ActionResult.Success(doneMsg())
             }
-            svc.findSearchTrigger()?.let { if (act(it.first)) return@withContext ActionResult.Success(done) }
+            svc.findSearchTrigger()?.let { if (act(it.first)) return@withContext ActionResult.Success(doneMsg()) }
             ensureSearchField(svc)?.let { return@withContext ActionResult.Success("Opened the search box. What should I search for?") }
         }
         var n = svc.waitFind(listOf(target), 900)
@@ -424,8 +430,12 @@ class UiControl(context: Context) {
             if (line != null) {
                 val x = line.box.exactCenterX()
                 val y = line.box.exactCenterY()
+                val before = svc.signature()
                 val ok = when (kind) { TapKind.TAP -> svc.tapAt(x, y); TapKind.LONG -> svc.holdAt(x, y, 800); TapKind.DOUBLE -> svc.doubleTapAt(x, y) }
-                if (ok) return ActionResult.Success(done)
+                if (ok) {
+                    if (kind == TapKind.TAP) { settle(800); if (svc.signature() == before) unsure = true }
+                    return ActionResult.Success(doneMsg())
+                }
             }
             return null
         }
@@ -433,7 +443,7 @@ class UiControl(context: Context) {
         if (n == null) byPixels()?.let { return@withContext it }
         if (n == null) n = svc.scrollToFind(listOf(target), 8)
         if (n != null) {
-            return@withContext if (act(n)) ActionResult.Success(done) else ActionResult.Failure("I couldn't ${if (kind == TapKind.TAP) "tap" else "press"} $target.")
+            return@withContext if (act(n)) ActionResult.Success(doneMsg()) else ActionResult.Failure("I couldn't ${if (kind == TapKind.TAP) "tap" else "press"} $target.")
         }
         byPixels()?.let { return@withContext it }
         ActionResult.Failure("I can't see “$target” on this screen.")
@@ -485,13 +495,13 @@ class UiControl(context: Context) {
     suspend fun settleAfterLaunch(previous: String) {
         val svc = NothingAccess.instance ?: return
         val end = System.currentTimeMillis() + 3200
-        delay(220)
         while (System.currentTimeMillis() < end) {
+            val seen = svc.eventCount
             val now = svc.frontPackage()
             if (now.isNotEmpty() && now != previous && now != app.packageName) break
-            delay(80)
+            svc.awaitChange(seen, 90)
         }
-        delay(350)
+        settle(350)
     }
 
     fun frontPackage(): String = NothingAccess.instance?.frontPackage().orEmpty()
@@ -503,9 +513,9 @@ class UiControl(context: Context) {
         AppLog.d("ui", "search '$query' pick=$pick in ${svc.frontPackage()}")
         val field = ensureSearchField(svc) ?: return@withContext ActionResult.Failure("I tried every way to open a search box here (the screen, its labels, and reading the pixels) but none showed up. Tap the search bar once and say it again.")
         svc.click(field)
-        delay(80)
+        settle(80)
         if (!svc.setText(query)) return@withContext ActionResult.Failure("I couldn't type into the search box.")
-        delay(220)
+        settle(220)
         if (!svc.imeEnter()) {
             svc.find(listOf("Search"))?.takeIf { !it.isEditable }?.let { svc.click(it) }
         }
@@ -514,12 +524,13 @@ class UiControl(context: Context) {
         var hit: android.view.accessibility.AccessibilityNodeInfo? = null
         val end = System.currentTimeMillis() + (if (first) 3400 else 2600)
         while (System.currentTimeMillis() < end && hit == null) {
-            delay(150)
+            val seen = svc.eventCount
             hit = svc.bestMatch(query)
+            if (hit == null) svc.awaitChange(seen, 150)
         }
         val node = hit ?: (if (first) svc.firstBigResult() ?: svc.firstResult() else null) ?: return@withContext ActionResult.Failure("I searched for $query but couldn't see a matching result.")
         if (svc.click(node)) {
-            delay(500)
+            settle(500)
             ActionResult.Success("Opened $query.")
         } else ActionResult.Failure("I found $query but couldn't open it.")
     }
@@ -533,12 +544,12 @@ class UiControl(context: Context) {
             val line = Ocr.read(svc)?.firstOrNull { Regex("^(?:type a )?(?:message|write a message|reply)").containsMatchIn(it.text.lowercase().trim()) }
             if (line != null) {
                 svc.tapAt(line.box.exactCenterX(), line.box.exactCenterY())
-                delay(400)
+                settle(400)
                 svc.waitMessageBox(1200)
             } else null
         } ?: return@withContext ActionResult.Failure("I can't find a message box here. Open the chat first.")
         svc.click(field)
-        delay(120)
+        settle(120)
         var typed = svc.setText(body)
         if (!typed) {
             // Some boxes refuse SET_TEXT: paste through the clipboard instead.
@@ -550,7 +561,7 @@ class UiControl(context: Context) {
             }
         }
         if (!typed) return@withContext ActionResult.Failure("I couldn't type into the message box.")
-        delay(350)
+        settle(350)
         // Send is usually an icon that only appears once there is text.
         var send = svc.waitFind(listOf("Send", "Send message", "Send button", "Submit", "Post"), 1500)
         if (send != null && send.isEditable) send = null
@@ -575,7 +586,7 @@ class UiControl(context: Context) {
     suspend fun message(contact: String, body: String): ActionResult {
         val found = search(contact, pick = true)
         if (found is ActionResult.Failure) return found
-        delay(700)
+        settle(700)
         return send(body)
     }
 
@@ -606,7 +617,7 @@ class UiControl(context: Context) {
         if (selfie) {
             svc.waitFind(listOf("Switch camera", "Flip camera", "Switch to front camera", "Selfie", "Front camera", "Rotate camera", "Switch cameras"), 1200)?.let {
                 svc.click(it)
-                delay(700)
+                settle(700)
             }
         }
         val shutter = svc.findShutter() ?: svc.waitShutter(2500)
@@ -619,7 +630,7 @@ class UiControl(context: Context) {
         }
         if (selfie) delay(1500) // a moment to get ready
         val ok = svc.click(shutter)
-        delay(500)
+        settle(500)
         return if (ok) ActionResult.Success(if (selfie) "Selfie taken." else "Photo taken.") else ActionResult.Failure("I couldn't press the shutter.")
     }
 
@@ -652,14 +663,14 @@ class UiControl(context: Context) {
         if (svc.setText(v)) return@withContext ActionResult.Success("Typed $v.")
         // No text box is open yet: open the search box (or whatever input is on screen) first, then type.
         ensureSearchField(svc)?.let { f ->
-            svc.click(f); delay(120)
+            svc.click(f); settle(120)
             if (svc.setText(v)) return@withContext ActionResult.Success("Typed $v.")
         }
         val hintWords = listOf("message", "type", "write", "enter", "reply", "comment", "note", "name", "email", "password", "username", "url", "address", "number", "phone")
         val box = svc.candidates().firstOrNull { c -> (c.editable || c.clickable) && hintWords.any { c.label.lowercase().contains(it) } }
         if (box != null) {
             svc.click(box.node)
-            delay(350)
+            settle(350)
             svc.waitEditable(1800)?.let { if (svc.setText(v)) return@withContext ActionResult.Success("Typed $v.") }
         }
         ActionResult.Failure("I can't find a box to type in on this screen. Tap one, or tell me which, and I'll type it.")

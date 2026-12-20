@@ -67,6 +67,7 @@ object IntentEngine {
         WaitPhrases.parse(s)?.let { return it }
         DevicePhrases.parse(s)?.let { return it }
         PrivPhrases.parse(s)?.let { return it }
+        ChecklistPhrases.parse(s)?.let { return it }
         MacroPhrases.parse(s)?.let { return it }
 
         // Several steps in one sentence: "open telegram and message demon hi"

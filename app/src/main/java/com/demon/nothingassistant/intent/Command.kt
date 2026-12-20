@@ -222,8 +222,17 @@ sealed class Command {
         override fun describe() = "Checking your calendar…"
     }
 
-    data class AddEvent(val title: String) : Command() {
+    /** [beginMs] > 0 puts the event at that time (added straight to the calendar when it may write there). */
+    data class AddEvent(val title: String, val beginMs: Long = 0L) : Command() {
         override fun describe() = "Opening calendar…"
+    }
+
+    /**
+     * A checklist job. [op]: CREATE, ADD, TICK, UNTICK, REMOVE, READ, LEFT, CLEAR_DONE, DELETE, DELETE_NOW, LISTS.
+     * [list] is what the person called it ("" = the one they have, or "To-do"); [items] are the things named.
+     */
+    data class Checklist(val op: String, val list: String = "", val items: List<String> = emptyList()) : Command() {
+        override fun describe() = "Updating your list…"
     }
 
     data class Email(val to: String, val body: String) : Command() {

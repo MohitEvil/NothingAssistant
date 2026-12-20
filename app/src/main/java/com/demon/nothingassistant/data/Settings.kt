@@ -178,7 +178,7 @@ class Settings(context: Context) {
     /** Look: 0 plain Nothing, 1 liquid glass, 2 minimal liquid glass. */
     var glassStyle by mutableIntStateOf(sp.getInt("glass_style", 0))
         private set
-    /** The listening blob (dot-matrix, Siri-style) instead of the plain ring. */
+    /** The listening blob (dot-matrix) instead of the plain ring. */
     var blob by mutableStateOf(sp.getBoolean("blob", true))
         private set
     /** Words appear one by one as the assistant speaks. */

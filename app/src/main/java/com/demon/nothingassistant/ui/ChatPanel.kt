@@ -1,8 +1,10 @@
 package com.demon.nothingassistant.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -17,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,6 +43,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
@@ -66,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -89,6 +95,9 @@ import com.demon.nothingassistant.core.AssistantState
 import com.demon.nothingassistant.core.LastAnswer
 import com.demon.nothingassistant.core.UiState
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.sin
 
 private val ChipBlue = Color(0xFF35568A)
 private val LinkBlue = Color(0xFF8FB4FF)
@@ -213,6 +222,92 @@ fun DotSpinner(color: Color, modifier: Modifier = Modifier, dp: Dp = 18.dp) {
     }
 }
 
+
+/** A bright arc that travels round the pill's edge while the assistant listens or works. [level] (0..1) makes it brighter with your voice. */
+private fun Modifier.aura(active: Boolean, color: Color, level: Float = 0f): Modifier = composed {
+    val tr = rememberInfiniteTransition(label = "aura")
+    val phase by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "ph")
+    val on by animateFloatAsState(if (active) 1f else 0f, tween(320), label = "auraOn")
+    drawWithContent {
+        drawContent()
+        if (on > 0.01f) {
+            val n = 24
+            val head = phase
+            val colors = List(n + 1) { i ->
+                val x = (i % n) / n.toFloat()
+                val d0 = abs(x - head)
+                val d = min(d0, 1f - d0)
+                val al = (1f - d * 4.2f).coerceIn(0.10f, 1f) * (0.65f + 0.35f * level.coerceIn(0f, 1f))
+                color.copy(alpha = al * on)
+            }
+            val sw = 2.2.dp.toPx()
+            val brush = Brush.sweepGradient(colors, center = Offset(size.width / 2f, size.height / 2f))
+            drawRoundRect(brush, topLeft = Offset(sw / 2f, sw / 2f), size = Size(size.width - sw, size.height - sw), cornerRadius = CornerRadius(size.height / 2f), style = Stroke(sw))
+        }
+    }
+}
+
+/** Slides up a little and fades in, once, whenever [key] changes. */
+private fun Modifier.reveal(key: Any?): Modifier = composed {
+    val a = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) { a.animateTo(1f, tween(420)) }
+    graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 22.dp.toPx() }
+}
+
+/** Pops in with a spring after [delayMs]. */
+private fun Modifier.popIn(delayMs: Int): Modifier = composed {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { delay(delayMs.toLong()); a.animateTo(1f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)) }
+    graphicsLayer { val s = 0.5f + 0.5f * a.value; scaleX = s; scaleY = s; alpha = a.value.coerceIn(0f, 1f) }
+}
+
+/** Voice bars that dance with the level of your voice. */
+@Composable
+private fun WaveBars(level: Float, color: Color, modifier: Modifier = Modifier) {
+    val tr = rememberInfiniteTransition(label = "bars")
+    val t by tr.animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "bt")
+    Canvas(modifier.size(width = 30.dp, height = 22.dp)) {
+        val n = 5
+        val gap = size.width / n
+        val bw = gap * 0.5f
+        for (i in 0 until n) {
+            val wob = abs(sin((t * 6.2831855f) + i * 1.3f))
+            val h = size.height * (0.22f + 0.78f * (0.18f + 0.82f * level.coerceIn(0f, 1f)) * (0.35f + 0.65f * wob))
+            val x = gap * i + gap / 2f
+            drawLine(color.copy(alpha = 0.9f), Offset(x, (size.height - h) / 2f), Offset(x, (size.height + h) / 2f), bw, StrokeCap.Round)
+        }
+    }
+}
+
+/** Text with a light that sweeps across it: the "Thinking" label. */
+@Composable
+private fun ShimmerLabel(text: String, color: Color, modifier: Modifier = Modifier) {
+    val tr = rememberInfiniteTransition(label = "shim")
+    val x by tr.animateFloat(-200f, 600f, infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "sx")
+    val brush = Brush.linearGradient(
+        listOf(color.copy(alpha = 0.45f), color.copy(alpha = 1f), color.copy(alpha = 0.45f)),
+        start = Offset(x - 120f, 0f), end = Offset(x + 120f, 0f)
+    )
+    BasicText(text, modifier, style = TextStyle(brush = brush, fontSize = 16.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** A tick that draws itself. */
+@Composable
+private fun AnimatedCheck(color: Color, modifier: Modifier = Modifier) {
+    val a = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(480)) }
+    Canvas(modifier.size(22.dp)) {
+        val u = size.minDimension / 24f
+        val path = Path().apply { moveTo(5f * u, 12.5f * u); lineTo(10f * u, 17.5f * u); lineTo(19f * u, 7f * u) }
+        val pm = PathMeasure()
+        pm.setPath(path, false)
+        val seg = Path()
+        pm.getSegment(0f, pm.length * a.value, seg, true)
+        drawCircle(color.copy(alpha = 0.12f * a.value), radius = size.minDimension / 2f)
+        drawPath(seg, color, style = Stroke(2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
 @Composable
 private fun Round(dp: Dp, bg: Color, modifier: Modifier = Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
@@ -286,10 +381,11 @@ fun ChatPanel(
         onSubmit(t)
     }
 
+    val scrim by animateFloatAsState(if (appeared) 0.16f else 0f, tween(280), label = "scrim")
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.14f))
+            .background(Color.Black.copy(alpha = scrim))
             .tap(onClose)
     ) {
         Column(
@@ -356,13 +452,14 @@ fun ChatPanel(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier
                                             .weight(1f, fill = false)
+                                            .popIn(0)
                                             .widthIn(max = 280.dp)
                                             .clip(RoundedCornerShape(20.dp))
                                             .background(if (p.isDark) ChipBlue.copy(alpha = 0.78f) else Color(0xFFD3E2FA))
                                             .padding(horizontal = 16.dp, vertical = 9.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Round(40.dp, soft, onClick = onSilence) {
+                                    Round(40.dp, soft, Modifier.popIn(90), onClick = onSilence) {
                                         PIcon(if (speaking) PIc.Speaker else PIc.SpeakerOff, p.fg.copy(alpha = if (speaking) 0.9f else 0.55f), dp = 20.dp)
                                     }
                                 }
@@ -371,7 +468,7 @@ fun ChatPanel(
 
                             // the answer
                             val body = card.body
-                            if (body.isNotBlank()) {
+                            if (body.isNotBlank()) Column(Modifier.reveal(body)) {
                                 val listed = card.answer?.takeIf { it.title != null && it.sources.isNotEmpty() }
                                 if (st == AssistantState.EXECUTING && live != null) {
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -391,8 +488,14 @@ fun ChatPanel(
                                         Text("FROM " + src.take(3).joinToString(" · ") { it.domain.removePrefix("www.").uppercase() }, color = p.muted, fontFamily = NFont.label, fontSize = 9.sp, letterSpacing = 1.5.sp, maxLines = 1)
                                     }
                                 } else {
-                                    Column(Modifier.heightIn(max = 260.dp).fadeEdges(10.dp).verticalScroll(rememberScrollState())) {
-                                        TypeText(body, color = p.fg.copy(alpha = 0.94f), fontSize = 16.sp, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth(), lineHeight = 23.sp)
+                                    Row(verticalAlignment = Alignment.Top) {
+                                        if (st == AssistantState.SUCCESS && live != null && !card.failed) {
+                                            AnimatedCheck(p.fg.copy(alpha = 0.92f), Modifier.padding(top = 1.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                        }
+                                        Column(Modifier.weight(1f).heightIn(max = 260.dp).fadeEdges(10.dp).verticalScroll(rememberScrollState())) {
+                                            TypeText(body, color = p.fg.copy(alpha = 0.94f), fontSize = 16.sp, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth(), lineHeight = 23.sp)
+                                        }
                                     }
                                 }
                                 if (card.failed) {
@@ -420,19 +523,19 @@ fun ChatPanel(
                                 LaunchedEffect(copied) { if (copied) { delay(1400); copied = false } }
                                 Spacer(Modifier.height(14.dp))
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Round(40.dp, soft, onClick = onReplay) { PIcon(PIc.Speaker, p.fg.copy(alpha = 0.8f), dp = 20.dp) }
+                                    Round(40.dp, soft, Modifier.popIn(0), onClick = onReplay) { PIcon(PIc.Speaker, p.fg.copy(alpha = 0.8f), dp = 20.dp) }
                                     Spacer(Modifier.width(8.dp))
-                                    Round(40.dp, soft, onClick = { clip.setText(AnnotatedString(body)); copied = true }) {
+                                    Round(40.dp, soft, Modifier.popIn(60), onClick = { clip.setText(AnnotatedString(body)); copied = true }) {
                                         PIcon(if (copied) PIc.Check else PIc.Copy, p.fg.copy(alpha = 0.8f), dp = 20.dp)
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    Round(40.dp, soft, onClick = { if (card.question.isNotBlank()) onSubmit(card.question) }) { PIcon(PIc.Retry, p.fg.copy(alpha = 0.8f), dp = 20.dp) }
+                                    Round(40.dp, soft, Modifier.popIn(120), onClick = { if (card.question.isNotBlank()) onSubmit(card.question) }) { PIcon(PIc.Retry, p.fg.copy(alpha = 0.8f), dp = 20.dp) }
                                     Spacer(Modifier.weight(1f))
-                                    Round(40.dp, if (vote == 1) p.fg.copy(alpha = 0.22f) else soft, onClick = { vote = if (vote == 1) 0 else 1 }) {
+                                    Round(40.dp, if (vote == 1) p.fg.copy(alpha = 0.22f) else soft, Modifier.popIn(180), onClick = { vote = if (vote == 1) 0 else 1 }) {
                                         PIcon(PIc.Up, p.fg.copy(alpha = if (vote == 1) 1f else 0.8f), dp = 20.dp)
                                     }
                                     Spacer(Modifier.width(8.dp))
-                                    Round(40.dp, if (vote == -1) p.fg.copy(alpha = 0.22f) else soft, onClick = { vote = if (vote == -1) 0 else -1 }) {
+                                    Round(40.dp, if (vote == -1) p.fg.copy(alpha = 0.22f) else soft, Modifier.popIn(240), onClick = { vote = if (vote == -1) 0 else -1 }) {
                                         PIcon(PIc.Down, p.fg.copy(alpha = if (vote == -1) 1f else 0.8f), dp = 20.dp)
                                     }
                                 }
@@ -468,6 +571,7 @@ fun ChatPanel(
                             .weight(1f)
                             .height(52.dp)
                             .smoke(p, pillShape)
+                            .aura(working || hearing, if (hearing) p.red else p.fg, amp)
                             .animateContentSize(spring(stiffness = Spring.StiffnessMedium)),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -477,19 +581,22 @@ fun ChatPanel(
                                 1 -> Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                                     DotSpinner(p.fg.copy(alpha = 0.9f), dp = 20.dp)
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        if (st == AssistantState.THINKING) "Thinking" else ui.status.trimEnd('…', '.', ' ').ifBlank { "Working" },
-                                        color = p.fg.copy(alpha = 0.88f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                    )
+                                    val label = if (st == AssistantState.THINKING) "Thinking" else ui.status.trimEnd('…', '.', ' ').ifBlank { "Working" }
+                                    AnimatedContent(
+                                        targetState = label,
+                                        transitionSpec = { (slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(220))) togetherWith (slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120))) },
+                                        label = "status"
+                                    ) { t -> ShimmerLabel(t, p.fg) }
                                 }
                                 2 -> Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val heard = st == AssistantState.RECOGNIZING && ui.transcript.isNotBlank()
+                                    WaveBars(amp, p.red)
+                                    Spacer(Modifier.width(12.dp))
                                     Text(
                                         if (heard) ui.transcript else "Listening",
                                         color = p.fg.copy(alpha = if (heard) 0.95f else 0.7f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (!heard) { Spacer(Modifier.width(10.dp)); DotLoader(p.fg.copy(alpha = 0.7f)) }
                                 }
                                 else -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
                                     if (text.isEmpty()) Text("Ask anything…", color = p.muted, fontFamily = NFont.body, fontSize = 16.sp)

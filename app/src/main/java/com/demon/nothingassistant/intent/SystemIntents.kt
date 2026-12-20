@@ -95,8 +95,8 @@ object SystemIntents {
         if (has(l, "\\b(read|check|show|what are|any|whats in)\\b.*\\bnotifications?\\b|^notifications$")) return Command.Notifications(false)
         // Calendar
         if (has(l, "\\bwhats on my (?:calendar|schedule|agenda)\\b|\\bmy (?:schedule|agenda)\\b|\\bevents? (?:today|for today)\\b|\\bcalendar today\\b")) return Command.Agenda
-        Regex("^(?:add|create|make|schedule|new)\\s+(?:an?\\s+)?(?:calendar\\s+)?(?:event|meeting|appointment|reminder)\\s*(?:called|named|for|about|:)?\\s*(.*)$", R).find(s)?.let {
-            return Command.AddEvent(it.groupValues[1].trim())
+        Regex("^(?:add|create|make|schedule|set up|book|new)\\s+(?:me\\s+)?(?:an?\\s+)?(?:calendar\\s+)?(event|meeting|appointment|reminder)\\s*(?:called|named|for|about|:)?\\s*(.*)$", R).find(s)?.let {
+            return EventPhrases.build(it.groupValues[1].lowercase(), it.groupValues[2].trim())
         }
         // Email
         Regex("^(?:write |compose |send |draft )?(?:an? )?e-?mail(?: to (\\S+@\\S+|\\S+))?(?: (?:saying|about|that says|that) (.+))?$", R).find(s)?.let {

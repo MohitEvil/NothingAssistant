@@ -1,34 +1,101 @@
 # Nothing Assistant
 
-A Nothing-style voice assistant for the CMF Phone 1, built from the "Glyph Pulse" plan.
-Kotlin + Jetpack Compose. No root, no PC needed (build with GitHub Actions).
+A voice assistant for Android that looks and feels like Nothing OS. Talk to it, type to it, or press the power button:
+it opens apps, changes settings, controls other apps through the screen, manages your calendar and checklists, answers
+questions and speaks back in a voice that matches the language.
 
-## Build without a PC
-The workflow also downloads the sherpa-onnx library for the neural voice (scripts/fetch-sherpa.sh). Building locally? Run `bash scripts/fetch-sherpa.sh` once first. If that step fails the app still builds and just uses the phone voice.
+Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ phone. Kotlin, Jetpack Compose. No root and no PC needed.
 
-1. Create a GitHub repo and upload this whole folder (keep the `.github` folder).
-2. Open the **Actions** tab, run **Build APK** (it also runs on every push).
-3. Download the `Nothing-Assistant-APKs` artifact, unzip, install `app-release.apk`.
+## Highlights
 
-Or in Android Studio: open the folder and press Run.
+- **Fast.** Short commands run from an offline grammar in a fraction of a second. Screen control waits for the screen to react
+  (accessibility events) instead of sleeping a fixed time, and speech starts after the first short chunk while the rest is prepared in parallel.
+- **Careful.** Every tap is verified. If the screen did not change, it says so. Anything that pays, deletes or confirms asks first.
+- **Smart routing.** Settings map, learned skills, grammar, on-device tool calling (Needle 3) and an optional cloud AI work together.
+  AI is only used when the request needs it, and only if you switch it on.
+- **Many languages.** Several speech recognisers (Google online and offline, Whisper, Vosk) and Edge neural voices that switch
+  to the language being spoken.
+- **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Nothing is sent to an AI unless you set one up.
+- **Nothing look.** NType 82 font, dot-matrix blob, animated chat-style mini window, dark theme with a red accent, optional Liquid Glass.
 
-## What's new
-- **It talks back.** Answers and confirmations are spoken with your phone's own text-to-speech (Settings > Spoken replies). Tap the glyph while it talks to interrupt and speak.
-- **"Do you mean namida?"** If an app name isn't found but a close one is installed, it asks out loud. Say yes, yeah, haan, ha, hanji, hmm, theek hai (or tap YES) and it opens. Say no, nahi, or anything else and it says it couldn't find the app.
-- **Floating bubble opens a small panel** over your current app (a dot-matrix line, what you said, the answer), not the whole app. Tap outside to dismiss, OPEN APP for the full screen.
-- **Follow-up conversation.** After an answer the mic reopens, so you can keep chatting. It goes quiet after a few seconds of silence. Recent context is remembered for two minutes.
-- **Casual chat and questions.** Add an API key in Settings > AI Chat (Gemini, Groq, OpenRouter, OpenAI, Anthropic or any OpenAI-compatible address). Without a key you get basic small talk, and questions fall back to a web search.
+## What it can do
 
-- **Persona.** With an AI key set, Settings > Assistant persona lets you pick a preset (Minimal, Friendly, Witty, Desi Buddy, Formal) or write your own. Default is a quiet, minimal assistant that keeps answers short and is good at small talk. "Try it" shows how it would answer.
-- **Test connection** button under AI Chat shows the exact reason if the AI can't be reached (bad key, wrong model, no internet).
-- Command confirmations are now varied and natural instead of echoing what you said.
+| Area | Examples |
+|---|---|
+| Apps and settings | "open Telegram", "open display timeout settings", "turn on developer options", "dark mode off" |
+| Calendar and reminders | "schedule a meeting with Rahul tomorrow at 5 pm", "remind me to drink water every day at 11" |
+| Checklists | "add milk to my shopping list", "what's left on my packing list", "tick off milk" |
+| Messages and calls | "call Mom", "send hi to Rahul on Telegram", "reply to the first notification saying ok" |
+| On-screen control | "tap the second toggle", "scroll until you see Battery", "type hello in the search box" |
+| Media | "play lo-fi on Spotify", "next song", "take a selfie" |
+| Info | weather, news briefing, maps and distances, storage and battery |
+| Automation | "open YouTube every day at 10", "keep the screen awake for 6 hours" |
+| Conversation | small talk, maths, everyday questions offline; deeper questions with an AI provider |
 
-- **Offline neural voice** (Settings > Voice). Download a voice once (Supertonic is fast, Kokoro is the most natural but about 330 MB; Kitten was removed because the current engine can't speak it) and it works with no internet afterwards. It replaces the stock Android voice for English. Pick the speaker and speed there. Devanagari Hindi still uses the phone voice.
-- **More voices** (Settings > Voice): Supertonic 3 (10 voices, fast, reads English and Hindi) and Kokoro (English). MeloTTS and Matcha + Vocos were removed as slow and unreliable.
-  - **Zani (your voice):**  cloned from your voice samples (main) plus three moods (soft, serious, amused). English only.
-  - **Hinglish:** use the HINGLISH persona so replies mix Devanagari Hindi with English words. Supertonic speaks Devanagari as Hindi and Latin text as English.
-  - **Not included:** "Phonon 31M" is by Gradium (not Google) and ships as a GGUF for Gradium's own Rust runtime, not MediaPipe/LiteRT, so it can't run in this app today.
+The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 
+## Install
 
-## Phone control
-See [CAPABILITIES.md](CAPABILITIES.md). AI chat settings now live on their own page (Settings → AI chat), with a FETCH button that lists the provider's models.
+1. Create a GitHub repository and upload this folder (keep the `.github` folder).
+2. Open **Actions → Build APK → Run workflow** (it also runs on every push).
+3. Download the `Nothing-Assistant-APKs` artifact, unzip it and install `app-release.apk`.
+4. Open the app and follow the welcome setup. Grant what you want under **Settings → Phone control access**.
+   Screen control needs the Accessibility service; the rest is optional.
+
+Building locally: open the folder in Android Studio, or run `bash scripts/fetch-sherpa.sh` once and then `./gradlew assembleDebug`.
+
+Optional pieces, downloaded by the workflow when they are available (the app builds and runs without them):
+
+| Piece | Script | What it adds |
+|---|---|---|
+| sherpa-onnx | `scripts/fetch-sherpa.sh` | Offline neural voices |
+| Needle 3 | `scripts/fetch-needle.sh` | On-device tool calling |
+
+Put your NType fonts in `app/src/main/assets/fonts/`. The offline answers live in `app/src/main/assets/offline_qa.json.gz`; keep that file in the repository.
+
+## Set up AI (optional)
+
+**Settings → AI settings** has two tabs.
+
+- **AI Chat**: pick a provider (Kilo free gateway, Gemini, Groq, OpenRouter, OpenAI, Anthropic or any OpenAI-compatible address),
+  paste the key, press **FETCH** to list models, then **Test connection**.
+- **AI Voice**: Edge (free, no key, 350+ voices), Gemini, OpenAI, ElevenLabs or a custom endpoint. Pick a voice with the searchable picker.
+
+## Optional access
+
+| Access | Unlocks |
+|---|---|
+| Accessibility | Tapping, typing, scrolling and reading other apps |
+| Notification access | Reading and replying to notifications |
+| Calendar, Contacts, SMS, Location | Events, calling by name, texts, navigation |
+| Display over other apps | The mini window and the task blob |
+| Shizuku or root | Instant switches, force stop, automatic permission grants |
+
+## Project layout
+
+```
+app/src/main/java/com/demon/nothingassistant/
+  core/      request pipeline and controller
+  intent/    grammar: commands, events, checklists, macros
+  action/    executing commands, settings map, screen control
+  agent/     screen agent, skills, planning
+  access/    accessibility service, OCR, screen events
+  ai/        providers, Needle, memory, offline answers, chat history
+  audio/     recognisers, voices, Edge TTS, language detection
+  auto/      scheduled tasks, checklists
+  service/   floating window, task blob, foreground services
+  priv/      Shizuku and root helpers
+  ui/        Compose screens, mini window, icons, theme
+scripts/     optional library and model downloads
+docs/        feature reference
+```
+
+## Tech
+
+Kotlin 2.0, Jetpack Compose (BOM 2024.10), OkHttp, Haze, sherpa-onnx, Vosk, MediaPlayer and AudioTrack for speech.
+compileSdk 37, targetSdk 36, minSdk 29.
+
+## Notices
+
+Third-party components and their licences are listed in [NOTICE](NOTICE).
+Nothing Assistant is an independent project and is not affiliated with Nothing Technology Limited.

@@ -48,6 +48,7 @@ object Ask {
         is Command.ReadSms, is Command.UiFind, is Command.Find, is Command.Summarize, is Command.Say, is Command.ReadScreen,
         is Command.ReadClipboard, is Command.ShowAlarms, is Command.Agenda, is Command.Nav, is Command.Navigate,
         is Command.Question, is Command.Unknown, is Command.Undo -> true
+        is Command.Checklist -> c.op == "READ" || c.op == "LEFT" || c.op == "LISTS"
         is Command.Notif -> c.op == NotifOp.SUMMARY || c.op == NotifOp.READ || c.op == NotifOp.READ_NTH || c.op == NotifOp.FROM || c.op == NotifOp.WHO || c.op == NotifOp.HISTORY || c.op == NotifOp.NEEDS_REPLY
         is Command.Notifications -> !c.clear
         is Command.AppAction -> c.op == AppOp.INFO

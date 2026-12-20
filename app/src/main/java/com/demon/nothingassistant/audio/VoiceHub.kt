@@ -135,6 +135,9 @@ class VoiceHub(private val context: Context, private val settings: Settings) : V
         val onDone = { starting = false; barge.stop(); onDone0() }
         // Google's closing "ding" can land just after the result: hold our first word back (at most 0.7 s) until the quiet window ends.
         val wait = Cue.guardLeft().coerceAtMost(700)
+        // An AI voice that plays from files starts making the speech right away and only holds its first sound back.
+        if (wait > 80 && cloud.configured() && cloud.holdable()) { cloud.holdFor(wait); speakNow(raw, onStart, onDone); return }
+        cloud.holdFor(0)
         // A line that was stopped (or replaced) while it waited must never be spoken afterwards.
         if (wait > 80) main.postDelayed({ if (g == speakGen) speakNow(raw, onStart, onDone) }, wait) else speakNow(raw, onStart, onDone)
     }
@@ -183,6 +186,11 @@ class VoiceHub(private val context: Context, private val settings: Settings) : V
         cloud.stop()
         neural.stop()
         system.stop()
+    }
+
+    /** Gets the online voice ready (connection and client version) while the person is still talking. */
+    fun warmUp() {
+        if (cloud.configured() && settings.voiceProviders.firstOrNull { it.ready }?.baseUrl?.startsWith(EdgeTts.URL_PREFIX) == true) EdgeTts.warm()
     }
 
     /** Pre-renders the common phrases again, for example after the speaker or speed changed. */

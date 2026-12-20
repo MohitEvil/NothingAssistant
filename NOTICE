@@ -1,0 +1,14 @@
+Nothing Assistant
+Third-party software and data used by this project, with their licences.
+
+- Lucide icons (shapes redrawn in Kotlin): ISC licence, Copyright (c) Lucide Contributors.
+- Haze (liquid glass blur): Apache License 2.0, Copyright Chris Banes.
+- sherpa-onnx (offline speech and voices): Apache License 2.0, Copyright k2-fsa authors.
+- Vosk (offline recognition): Apache License 2.0, Copyright Alpha Cephei Inc.
+- Cactus / Needle 3 (on-device tool calling): see the licence shipped with the model.
+- OkHttp: Apache License 2.0, Copyright Square, Inc.
+- Offline question-and-answer data (app/src/main/assets/offline_qa.json.gz): Apache License 2.0, derived from the PyBot data set.
+- NType fonts belong to Nothing Technology and are used under their terms.
+
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+ISC licence: https://opensource.org/licenses/ISC
