@@ -76,7 +76,20 @@ class ActionEngine(context: Context) {
     /** Set by the controller so open-ended jobs can ask the user's AI provider. */
     var visionProvider: () -> Boolean = { true }
     var brainProvider: () -> com.demon.nothingassistant.ai.Brain? = { null }
-    private val agent by lazy { com.demon.nothingassistant.agent.ScreenAgent(app, { c -> runSuspendInner(c) }, { brainProvider() }).also { it.vision = { visionProvider() }; it.progress = { m -> onProgress?.invoke(m) } } }
+    private val agent by lazy { com.demon.nothingassistant.agent.ScreenAgent(app, { c -> runInJob(c) }, { brainProvider() }).also { it.vision = { visionProvider() }; it.progress = { m -> onProgress?.invoke(m) }; it.speak = { m -> announce(m) } } }
+    /** The screen job in hand, so it can be asked about, added to or dropped. */
+    val jobs: com.demon.nothingassistant.agent.AiAgent get() = agent.ai
+
+    /** A step inside a job happens at once: an app launch that would normally wait for the spoken reply is run and waited for here. */
+    private suspend fun runInJob(c: Command): ActionResult {
+        val r = runSuspendInner(c)
+        if (r !is ActionResult.Success) return r
+        val go = r.launch ?: return r
+        val before = ui.frontPackage()
+        go()
+        ui.settleAfterLaunch(before)
+        return ActionResult.Success(r.message)
+    }
     private val priv = com.demon.nothingassistant.priv.PrivActions(app, { n -> (findApp(n) ?: findApp(n, fuzzy = true))?.let { it.pkg to it.label } }, { i -> launch(i) })
     private val share = ShareActions(app, { n -> (findApp(n) ?: findApp(n, fuzzy = true))?.let { it.pkg to it.label } }, { i -> launch(i) }, ui, smart)
     /** Called by the controller so long jobs can say "It's updating." out loud. */

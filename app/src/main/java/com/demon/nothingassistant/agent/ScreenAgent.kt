@@ -26,7 +26,14 @@ class ScreenAgent(
 
     /** Status text while working ("Tapping Wi-Fi…"). */
     var progress: (String) -> Unit = {}
-    private val ai by lazy { AiAgent(ctx, exec, brain).also { a -> a.progress = { m -> progress(m) }; a.vision = { vision() } } }
+    /** Says a line aloud while working. */
+    var speak: (String) -> Unit = {}
+
+    val ai by lazy { AiAgent(ctx, exec, brain).also { a -> a.progress = { m -> progress(m) }; a.vision = { vision() } } }
+
+    companion object {
+        const val GUIDE = "[guide] "
+    }
 
     private val payWords = Regex("\\b(pay|payment|place (?:your )?order|confirm (?:order|booking|ride|payment|purchase)|book (?:now|ride|cab|table)|request (?:ride|cab)|buy(?: now)?|checkout|check out|proceed to pay|order now|purchase|subscribe|send money|transfer)\\b", RegexOption.IGNORE_CASE)
 
@@ -42,8 +49,11 @@ class ScreenAgent(
     private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
     suspend fun run(goal: String): ActionResult {
+        // "Show me how": point at the buttons, never press them.
+        if (goal.startsWith(GUIDE)) return Guide(ctx, brain, { speak(it) }, { progress(it) }).run(goal.removePrefix(GUIDE))
         // With an AI set up, it does the whole job itself: it can see the screen and pick the best route.
-        if (brain()?.configured() == true) return ai.run(goal)
+        // So does carrying on a job it already has in hand.
+        if (brain()?.configured() == true || goal.startsWith("[resume")) return ai.run(goal)
         val g = goal.trim().trimEnd('.', '!')
         // Ordering food
         Regex("^(?:order|get|buy|i want|i'd like|i would like)\\s+(.+?)(?:\\s+(?:from|on|using|via|in|with)\\s+(.+?))?$", RegexOption.IGNORE_CASE).find(g)?.let { m ->

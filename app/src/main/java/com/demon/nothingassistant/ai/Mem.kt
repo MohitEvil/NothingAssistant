@@ -72,12 +72,12 @@ object Mem {
 
     // ---- Reading ----
 
-    private fun order(p: String) = when { p == "profile" -> 0; p.startsWith("topics/") -> 1; p.startsWith("areas/") -> 2; p.startsWith("people/") -> 3; else -> 4 }
+    private fun order(p: String) = when { p == "profile" -> 0; p.startsWith("topics/") -> 1; p.startsWith("areas/") -> 2; p.startsWith("people/") -> 3; p.startsWith("apps/") -> 4; else -> 5 }
     @Synchronized fun list(): List<MFile> = files.values.sortedWith(compareBy({ order(it.path) }, { it.path }))
     @Synchronized fun get(path: String): MFile? = files[path]
     @Synchronized fun total(): Int = files.values.sumOf { it.count }
     fun title(path: String) = if (path == "profile") "Profile" else path.substringAfter('/').replace('-', ' ').replace('_', ' ').replaceFirstChar { it.uppercase() }
-    fun group(path: String) = when (order(path)) { 0 -> "You"; 1 -> "Topics"; 2 -> "Areas"; 3 -> "People"; else -> "System" }
+    fun group(path: String) = when (order(path)) { 0 -> "You"; 1 -> "Topics"; 2 -> "Areas"; 3 -> "People"; 4 -> "Apps"; else -> "System" }
 
     private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 2 }.toSet()
     private fun similar(a: String, b: String): Boolean {
@@ -115,6 +115,7 @@ object Mem {
             t.startsWith("topics/") -> "topics/" + slug(t.substringAfter('/')).ifBlank { "general" }
             t.startsWith("areas/") -> "areas/" + slug(t.substringAfter('/')).ifBlank { "general" }
             t.startsWith("people/") -> "people/" + slug(t.substringAfter('/')).ifBlank { "someone" }
+            t.startsWith("apps/") -> "apps/" + slug(t.substringAfter('/')).ifBlank { "app" }
             else -> "topics/" + slug(t).ifBlank { "general" }
         }
     }
@@ -124,6 +125,7 @@ object Mem {
         1 -> "What the user knows or cares about in this subject."
         2 -> "An ongoing part of the user's life."
         3 -> "Someone in the user's life and how they relate."
+        4 -> "How this app works, learned while doing things in it."
         else -> ""
     }
 
@@ -307,7 +309,7 @@ object Mem {
         val q = words(query)
         val sb = StringBuilder(" What you know about the user (use it naturally when it helps; never recite it and never mention that you keep notes): ")
         files["profile"]?.lines?.forEach { if (sb.length + it.length < budget * 2 / 3) sb.append(it.removePrefix("- ")).append("; ") }
-        val rel = files.values.filter { !it.path.startsWith("system/") && it.path != "profile" }.flatMap { f -> f.lines.map { it to f.path } }
+        val rel = files.values.filter { !it.path.startsWith("system/") && !it.path.startsWith("apps/") && it.path != "profile" }.flatMap { f -> f.lines.map { it to f.path } }
             .map { (l, p) -> Triple(l, p, words(l).intersect(q).size) }.filter { it.third > 0 }.sortedByDescending { it.third }
         for ((l, _, _) in rel) { if (sb.length + l.length > budget) break; sb.append(l.removePrefix("- ")).append("; ") }
         listOf("topics/how-they-talk", "topics/with-the-assistant").forEach { p -> files[p]?.lines?.forEach { l -> if (sb.length + l.length < budget + 260) sb.append(l.removePrefix("- ")).append("; ") } }
@@ -327,10 +329,27 @@ object Mem {
         return sb.toString()
     }
 
+    /** One tip about how an app works. A handful are kept per app, for the dozen apps used most recently. */
+    @Synchronized fun appNote(app: String, tip: String) {
+        if (!on() || sp == null || slug(app).isEmpty()) return
+        val path = "apps/" + slug(app)
+        addLine(path, tip, "How $app works, learned while doing things in it.")
+        files[path]?.let { f -> if (f.lines.size > 5) f.body = f.lines.takeLast(5).joinToString("\n") }
+        files.values.filter { it.path.startsWith("apps/") }.sortedByDescending { it.updated }.drop(12).map { it.path }.forEach { files.remove(it) }
+        save()
+    }
+
+    /** The tips for the app now in front, and no other. */
+    @Synchronized fun appBlock(app: String): String {
+        if (!on()) return ""
+        val f = files["apps/" + slug(app)] ?: return ""
+        return "\nTIPS FOR THIS APP from earlier jobs (hints only, check them against the screen):\n" + f.body + "\n"
+    }
+
     /** Names and words to help the speech recogniser (Whisper prompt). */
     @Synchronized fun vocabulary(): String {
         if (!on()) return ""
-        val names = files.values.filter { !it.path.startsWith("system/") }.flatMap { f -> Regex("\\b[A-Z][a-zA-Z]{2,}\\b").findAll(f.body).map { it.value }.toList() }.distinct().take(20)
+        val names = files.values.filter { !it.path.startsWith("system/") && !it.path.startsWith("apps/") }.flatMap { f -> Regex("\\b[A-Z][a-zA-Z]{2,}\\b").findAll(f.body).map { it.value }.toList() }.distinct().take(20)
         return (names + topApps(6)).joinToString(", ")
     }
 
@@ -355,7 +374,7 @@ object Mem {
         lastLearn = now
         val turns = synchronized(this) { pending.toList().also { pending.clear() } }
         val have = synchronized(this) {
-            "PROFILE NOW:\n" + (files["profile"]?.body?.take(1400) ?: "(empty)") + "\nOTHER FILES: " + files.keys.filter { !it.startsWith("system/") && it != "profile" }.joinToString(", ").ifBlank { "(none)" }
+            "PROFILE NOW:\n" + (files["profile"]?.body?.take(1400) ?: "(empty)") + "\nOTHER FILES: " + files.keys.filter { !it.startsWith("system/") && !it.startsWith("apps/") && it != "profile" }.joinToString(", ").ifBlank { "(none)" }
         }
         val convo = turns.joinToString("\n") { "USER: ${it.first.take(300)}\nASSISTANT: ${it.second.take(200)}" }
         val sys = "You keep a private, deep memory about the user of a voice assistant, the way a close, observant friend would, so that every answer can be shaped to them. " +
@@ -373,7 +392,7 @@ object Mem {
             val m = Regex("^(ADD|DEL)\\s+([^|]+)\\|\\s*(.+)$", RegexOption.IGNORE_CASE).find(l) ?: continue
             val path = m.groupValues[2].trim()
             val txt = m.groupValues[3].trim()
-            if (path.startsWith("system", true)) continue
+            if (path.startsWith("system", true) || path.startsWith("apps/", true)) continue
             if (m.groupValues[1].equals("ADD", true)) addLine(path, txt) else removeLike(normPath(path), txt)
         }
     }

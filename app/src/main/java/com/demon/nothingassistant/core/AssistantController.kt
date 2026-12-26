@@ -296,6 +296,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
             val t = _ui.value.transcript
             if (t.isBlank()) { interruptTask(); return@launch }
             heldTask = t
+            heldJob = actions.jobs.busy
             flow++
             workJob?.cancel()
             speakJob?.cancel()
@@ -313,10 +314,49 @@ class AssistantController(private val context: Context, val settings: Settings) 
         }
     }
 
+    /** Whether the held task was a screen job, which carries on from where it was instead of starting over. */
+    @Volatile private var heldJob = false
+
     private fun resumeHeld() {
         val t = heldTask ?: return
         heldTask = null
-        runCommand(t)
+        if (heldJob && actions.jobs.resumable) runJob("[resume]", t) else runCommand(t)
+    }
+
+    private fun runJob(goal: String, said: String) {
+        workJob?.cancel()
+        flow++
+        lastActive = SystemClock.uptimeMillis()
+        workJob = scope.launch { execute(Command.Task(goal), said) }
+    }
+
+    /** The answer to a question the job asked, "continue", or "I've logged in". */
+    private fun jobReply(raw: String): Boolean {
+        val jobs = actions.jobs
+        if (!jobs.resumable) return false
+        val t = raw.trim().trimEnd('.', '!', '?')
+        if (jobs.asking) {
+            if (com.demon.nothingassistant.agent.JobTalk.stops(t)) { jobs.drop(); success("Okay, I've dropped it.", raw); return true }
+            // A whole new command is a new command, not the answer.
+            val c = IntentEngine.parse(t)
+            val command = t.split(Regex("\\s+")).size >= 2 && c !is Command.Unknown && c !is Command.Question && c !is Command.OpenApp
+            if (!command) { runJob("[resume] answer: $t", raw); return true }
+            jobs.drop()
+            return false
+        }
+        if (com.demon.nothingassistant.agent.JobTalk.continues(t) || (jobs.handedOver && com.demon.nothingassistant.agent.JobTalk.finishedMyPart(t))) {
+            runJob("[resume]", raw)
+            return true
+        }
+        return false
+    }
+
+    /** A question from the job: say it, then listen for the answer. */
+    private fun askUser(question: String, said: String) {
+        val token = ++flow
+        transition(AssistantState.SPEAKING, "", said, reply = question)
+        haptics.lightTap()
+        say(question) { if (token == flow && hasMicPermission()) continueSession() }
     }
 
     fun cancel() {
@@ -510,7 +550,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
             heldTask = null
             val t = raw.trim().trimEnd('.', '!', '?')
             val drop = Regex("^(?:(?:ok(?:ay)?|no|nah|hey|please)[ ,]+)*(?:forget (?:it|that|about it)|drop (?:it|that)|never ?mind|leave it|cancel(?: it| that| this)?|stop(?: it| that| this)?|don'?t (?:do )?(?:this|that|it)|do not (?:do )?(?:this|that|it)|that'?s wrong|not that|ignore (?:it|that))$", RegexOption.IGNORE_CASE)
-            if (drop.matches(t)) { closeConversation(); return }
+            if (drop.matches(t)) { if (heldJob) actions.jobs.drop(); closeConversation(); return }
+            // "Also …", "and then …": added to the job in hand, which carries on from where it was.
+            if (heldJob && actions.jobs.resumable && com.demon.nothingassistant.agent.JobTalk.adds(t)) { liveAdd(true, raw); runJob("[resume] also: $t", held); return }
             // "do this instead: …", "actually …", "no, …": the new instruction replaces the old one.
             val instead = Regex("^(?:(?:no|nope|wait|actually|rather|instead|do this instead|do that instead)[ ,:]+)+(.{3,})$", RegexOption.IGNORE_CASE).find(t)?.groupValues?.get(1)
             val dontThen = Regex("^(?:don'?t|do not) .{2,40}?[,;]\\s*(.{3,})$", RegexOption.IGNORE_CASE).find(t)?.groupValues?.get(1)
@@ -522,6 +564,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         liveFails = 0
         val awaiting = awaitingMore
         awaitingMore = false
+        if (jobReply(raw)) return
         // Dictating a notification reply: "ok" or "thanks" may be the reply itself, never an exit.
         if (com.demon.nothingassistant.intent.NotifyState.active()) { runCommand(raw); return }
         if (com.demon.nothingassistant.intent.DictState.active()) {
@@ -535,6 +578,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
             }
             return
         }
+        // A saved shortcut wins over small talk: "good night" may be one of them.
+        if (com.demon.nothingassistant.intent.Shortcuts.match(raw, com.demon.nothingassistant.auto.ShortcutStore.all(context)) != null) { runCommand(raw); return }
         if (inSession && Wrapup.endsSession(raw)) {
             if (Wrapup.isThanks(raw)) {
                 val reply = Wrapup.welcome.random()
@@ -651,6 +696,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         pendingLearn = null
         replayPattern = null
         com.demon.nothingassistant.agent.Skills.noteUtterance(text)
+        com.demon.nothingassistant.agent.Routes.noteUtterance(text)
         // "Open pin media player settings", "where is private DNS": the settings map knows the way, so no planning and no waiting.
         run {
             val navable = grammar is Command.Unknown || grammar is Command.Task || grammar is Command.Search || grammar is Command.Find ||
@@ -672,6 +718,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
         val aiOn = brain.configured()
         val wordCount = text.trim().split(Regex("\\s+")).size
         if (known && grammar !is Command.Chain && grammar !is Command.Task && !vagueOpen && (!aiOn || wordCount <= 14)) { AppLog.d("route", "tier1/2 ${grammar.javaClass.simpleName}"); return grammar }
+
+        // A job spelled out as one ("do this in the app: …", "order … on …") goes straight to the agent: planning it first only adds a wait.
+        if (grammar is Command.Task && aiOn) return grammar
 
         // Anything else needs planning. Needle 3 (on the phone) and the cloud AI start together and the first good plan wins,
         // so a slow network never holds back what the phone can already work out.
@@ -698,14 +747,20 @@ class AssistantController(private val context: Context, val settings: Settings) 
         return null
     }
 
-    private fun runCommand(text: String) {
+    private fun runCommand(said: String) {
         workJob?.cancel()
         flow++
         lastActive = SystemClock.uptimeMillis()
         workJob = scope.launch {
-            transition(AssistantState.THINKING, "Understanding your request…", text)
+            transition(AssistantState.THINKING, "Understanding your request…", said)
+            // Words dictated into a reply are the reply, not a shortcut.
+            val dictating = com.demon.nothingassistant.intent.NotifyState.active()
+            if (!dictating && manageShortcuts(said)) return@launch
+            // A saved shortcut stands for the whole command behind it.
+            val text = (if (dictating) null else com.demon.nothingassistant.intent.Shortcuts.match(said, com.demon.nothingassistant.auto.ShortcutStore.all(context))) ?: said
             if (Regex("^(?:forget|clear|reset|delete) (?:what you(?:'ve| have) learned|(?:your |the |all )?(?:learned )?skills)$", RegexOption.IGNORE_CASE).matches(text.trim())) {
                 com.demon.nothingassistant.agent.Skills.clear()
+                com.demon.nothingassistant.agent.Routes.clear()
                 success("Done. I've forgotten the shortcuts I learned.", text)
                 return@launch
             }
@@ -729,6 +784,12 @@ class AssistantController(private val context: Context, val settings: Settings) 
             if (resultCommand(text)) return@launch
             // "Do it again", "and Bluetooth too": built from what just worked.
             com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { execute(it, text); return@launch }
+            // "Show me how…": point at the buttons instead of pressing them.
+            com.demon.nothingassistant.intent.GuidePhrases.parse(text)?.let { ask ->
+                val ready = com.demon.nothingassistant.access.NothingAccess.instance != null &&
+                    (brain.configured() || com.demon.nothingassistant.action.SettingsMap.find(ask.task) != null)
+                if (ready || ask.explicit) { execute(Command.Task(com.demon.nothingassistant.agent.ScreenAgent.GUIDE + ask.task), text); return@launch }
+            }
             val parsed = bestParse(text)
             // A question never runs a phone action: "does CMF support a separate control panel?" is asked, not ordered.
             val grammar = if (com.demon.nothingassistant.intent.Ask.distrust(text, parsed)) { AppLog.d("route", "question, not a command (${parsed.javaClass.simpleName} ignored)"); Command.Question(text) } else parsed
@@ -743,6 +804,27 @@ class AssistantController(private val context: Context, val settings: Settings) 
         }
     }
 
+    /** Saving, listing and deleting shortcuts. True when [said] was about that. */
+    private fun manageShortcuts(said: String): Boolean {
+        val store = com.demon.nothingassistant.auto.ShortcutStore
+        when (val ask = com.demon.nothingassistant.intent.Shortcuts.parse(said)) {
+            null -> return false
+            is com.demon.nothingassistant.intent.Shortcuts.Ask.Save -> {
+                store.put(context, ask.name, ask.command)
+                success("Saved. Say \"${ask.name}\" and I'll ${ask.command}.", said)
+            }
+            is com.demon.nothingassistant.intent.Shortcuts.Ask.Delete ->
+                if (store.remove(context, ask.name)) success("Deleted the shortcut \"${ask.name}\".", said)
+                else fail("There's no shortcut called \"${ask.name}\".", said)
+            com.demon.nothingassistant.intent.Shortcuts.Ask.Show -> {
+                val all = store.all(context)
+                success(if (all.isEmpty()) "You have no shortcuts yet. Say: when I say good night, turn off wifi."
+                else all.entries.sortedBy { it.key }.joinToString(". ") { "${it.key}: ${it.value}" }, said)
+            }
+        }
+        return true
+    }
+
     private suspend fun execute(cmd: Command, text: String) {
         if (cmd is Command.Search && !cmd.inBrowser) { readWeb(text, cmd.query); return }
         if (cmd is Command.News) { readNews(text, cmd.topic); return }
@@ -751,9 +833,25 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (actions.isSlow(cmd)) transition(AssistantState.EXECUTING, cmd.describe(), text)
         when (val result = actions.runSuspend(cmd)) {
             is ActionResult.Success -> {
+                // A job waiting for the user (a question, a password, a pause) isn't finished, so nothing is learned from it yet.
+                val teaching = cmd is Command.Task && cmd.goal.startsWith(com.demon.nothingassistant.agent.ScreenAgent.GUIDE)
+                if (!teaching && ((cmd is Command.Task && actions.jobs.resumable) || actions.jobs.asking)) {
+                    history.addPair(text, result.message, "action")
+                    pendingLearn = null; replayPattern = null
+                    if (actions.jobs.asking) { askUser(result.message, text); return }
+                    // Say it and get out of the way, so the screen is free to use.
+                    flow++
+                    transition(AssistantState.SUCCESS, result.message, text)
+                    haptics.lightTap()
+                    speakStatus(result.message)
+                    scheduleIdle(3200)
+                    return
+                }
                 val launch = result.launch
                 history.addPair(text, result.message.ifBlank { "Done." }, "action")
-                if (settings.memoryOn) {
+                // "Continue", a yes or an answer is not a request of its own, so there is nothing to remember it by.
+                val carriedOn = teaching || (cmd is Command.Task && cmd.goal.startsWith("[resume]"))
+                if (settings.memoryOn && !carriedOn) {
                     if (cmd is Command.OpenApp) com.demon.nothingassistant.ai.Mem.noteApp(cmd.name)
                     com.demon.nothingassistant.ai.Mem.noteUse(text,
                         who = when (cmd) { is Command.Call -> cmd.target; is Command.SendSms -> cmd.recipient; is Command.ComposeSms -> cmd.displayName; is Command.AskMessage -> cmd.contact; else -> "" },
@@ -763,7 +861,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
                     if (cmd is Command.Toggle || cmd is Command.SetValue || cmd is Command.UiSwitch || cmd is Command.OpenSetting || cmd is Command.Task)
                         com.demon.nothingassistant.ai.Mem.learnHow("commands", "\"${text.take(70)}\" worked: ${cmd.describe().take(80)}")
                 }
-                com.demon.nothingassistant.intent.FollowUp.remember(text, cmd)
+                if (!carriedOn) com.demon.nothingassistant.intent.FollowUp.remember(text, cmd)
                 pendingLearn?.let { (t, raw) -> if (t == text) com.demon.nothingassistant.agent.Skills.learn(t, raw) }
                 replayPattern?.let { com.demon.nothingassistant.agent.Skills.succeeded(it) }
                 pendingLearn = null; replayPattern = null
@@ -1156,6 +1254,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     private fun decline(pending: PendingConfirm) {
         val c = pending.command
+        // A "no" to a step of a job ends that job.
+        if (c is Command.Task && c.goal.startsWith("[resume]")) actions.jobs.drop()
         val text = _ui.value.transcript
         // "No": that guess was wrong, not the whole job. Look for another way instead of giving up.
         val rejected = when (c) { is Command.UiSwitch -> c.label; is Command.UiSmart -> if (c.approved) null else c.target; is Command.UiTap -> c.label; else -> null }

@@ -11,7 +11,7 @@ Requests go through one pipeline, fastest and most certain first:
 2. **Skills**: plans that worked before are replayed instantly.
 3. **Fixed grammar** (tier 1 and 2): apps, toggles, calls, volume, timers, calendar, checklists, navigation and so on.
 4. **Tool calling**: Needle 3 on the phone, raced against your cloud AI when one is switched on.
-5. **Screen agent**: for jobs that need several taps across apps, it reads the screen, picks one action, checks it, repeats.
+5. **Screen agent**: for jobs that need several steps across apps (needs a cloud AI). See section 5.
 
 Matching is fuzzy (spelling and sound). If the match is not exact it asks "Do you mean …?" and only acts after a yes.
 Saying "no" makes it look deeper instead of giving up. Questions and commands are told apart before anything runs.
@@ -31,6 +31,11 @@ Saying "no" makes it look deeper instead of giving up. Questions and commands ar
 | navigate to X, near me, how far, how long | Maps / Waze, spoken results |
 | take a picture, selfie | Opens the camera and presses the shutter |
 | screenshot, delete the last screenshot | Takes it / deletes it (Android asks once) |
+| neeche scroll karo, wapas jao, home jao, search pe click karo | The same screen actions, asked in Hinglish |
+
+**Your own shortcuts.** "When I say good night, turn off Wi-Fi and set an alarm for 7", or "create a routine called work: turn on
+do not disturb". Say the name (or "run good night") to use it, "show my shortcuts" to hear them, "delete the shortcut good night"
+to remove one. A shortcut goes through the same safety checks as anything else you say.
 
 ## 3. Scheduling, reminders and checklists
 
@@ -54,16 +59,47 @@ Saying "no" makes it look deeper instead of giving up. Questions and commands ar
 - Duplicate matches are ranked (clickable, enabled, not an input field) and, when still unclear, it asks "the second one?".
 - Relations and memory: "the stop button in front of Telegram", "click the last one", "click it".
 - Text recognition (on-device OCR) is used when an app exposes no accessibility text.
-- Anything that pays, deletes or confirms asks first.
 - A small blob stays on screen during a task: tap to stop, hold to pause and speak.
 
-## 5. Settings by name
+## 5. Long jobs
+
+- **Acts while the AI is writing.** Each move is carried out as soon as it arrives. One that fails stops the rest, and the screen is
+  read again. Providers that cannot stream are used the ordinary way.
+- **Plan and notes.** The job is split into parts; prices, names and results are noted so they survive leaving a screen.
+- **Several moves at a time** when the next steps are predictable, each one waiting for its button to appear.
+- **Looks before it presses.** If the screen changed while it was thinking, nothing is pressed and it reads the screen again.
+- **Whole lists** are read in one go, for comparing and finding.
+- **No going in circles.** A move that changed nothing is not repeated endlessly; it is told to take another way, and stops if it cannot.
+- **Checks before saying done.** If the last move changed nothing, it looks again before reporting success.
+- **Several tasks in one request** are done in order, and each is reported, even when one of them cannot be done.
+- **Tips per app.** It may note how an app works (where a button hides) and use that the next time that app is in front. The notes
+  show under Memory files.
+- **Asks you** when it cannot choose (which contact, which size) and continues with your answer.
+- **Your part stays yours.** Passwords, OTPs and captchas are handed to you; say "continue" afterwards.
+- **Pause, add, continue.** Hold the blob and say "also …" to add to the job. After a stop, "continue" carries on from where it was.
+- **Emergency stop.** Press volume down twice quickly while a job is running.
+- **Faster the next time.** A simple job that worked is saved on the phone and replayed without the AI. Jobs that send, delete,
+  call, order or answer a question are never replayed. "Forget skills" clears the saved ones.
+- **Limits.** It never presses pay, buy, order or send-money buttons. It asks before deleting or resetting, before sending
+  or calling when you did not ask for that, before a second send in the same job, and before pressing "OK" in a dialog about
+  deleting or paying. "Don't send" and "mat bhejna" are respected, and it will not press Enter in a chat unless you asked to send.
+  Button names are recognised in English and Hindi. Only your own words count as permission, never text found on a screen.
+- **What the AI gets to see.** Card, ID and account numbers, one-time codes and secret keys are blanked from screen text before it
+  is sent. Banking, payment, password and authenticator apps are never sent as pictures.
+
+### Show me how
+
+"Show me how to turn on hotspot", "guide me through changing the ringtone", "wallpaper kaise badle". A red ring marks what to press,
+the step is spoken, and **you** do the tapping: it never presses anything in this mode. When you need to scroll, an arrow says which
+way. Settings pages work offline from the settings map; other things need a cloud AI. Tap the blob or press volume down twice to stop.
+
+## 6. Settings by name
 
 "Open display timeout settings", "turn on developer options", "set screen timeout to 30 seconds", "where is the hotspot setting".
 Synonyms are built in (dark mode / theme, screen / display timeout, airplane / flight mode, hotspot / tethering and about 50 more).
 Switches are found whatever they really are (a switch in the row, a page with a switch, a list of options), then re-read to confirm.
 
-## 6. Voice
+## 7. Voice
 
 - **Speech recognition**: Google online (best accuracy, bilingual), Google on-device, Whisper through Groq, Vosk offline. Installed
   languages are detected and listed.
@@ -76,7 +112,7 @@ Switches are found whatever they really are (a switch in the row, a page with a 
   Turn it off under Voice → Behaviour → "Match the voice to the language".
 - Speak over the assistant to interrupt it. Long answers are laid out as short points when read on screen.
 
-## 7. Conversation, memory and AI
+## 8. Conversation, memory and AI
 
 - Casual chat and everyday questions are answered offline (small talk, jokes, maths, about 6,000 hand-written answers).
 - Optional AI chat (Settings → AI settings): Kilo free gateway, Gemini, Groq, OpenRouter, OpenAI, Anthropic or any OpenAI-compatible
@@ -84,18 +120,18 @@ Switches are found whatever they really are (a switch in the row, a page with a 
 - Chat history is kept on the phone for follow-ups. **Memory files** shows, read-only, what the assistant chose to save.
 - Persona presets, replies that match the voice's gender, Hinglish support.
 
-## 8. Notifications and messages
+## 9. Notifications and messages
 
 "Any new notification", "what's new from Telegram", "read the second one", "reply to Rahul saying I'm busy", "latest SMS", "texts from Mom",
 notification history. Needs Notification access (and SMS permission for texts).
 
-## 9. Advanced access (optional)
+## 10. Advanced access (optional)
 
 Settings → Advanced access: Auto / Off / Shizuku / Root. When granted: instant Wi-Fi, data, Bluetooth, airplane, NFC and location
 switches, force stop, clear cache or data, revoke a permission, grant all permissions automatically, restart and power controls.
 Without it everything falls back to the normal methods.
 
-## 10. Look and feel
+## 11. Look and feel
 
 Nothing theme (dark, red accent by default), NType 82 font, dot-matrix listening blob, a chat-style mini window with animated
 listening, working and success states, and an optional Liquid Glass look. Appearance has Nothing, Minimal Glass and Liquid Glass.

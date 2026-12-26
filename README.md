@@ -10,12 +10,18 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
 
 - **Fast.** Short commands run from an offline grammar in a fraction of a second. Screen control waits for the screen to react
   (accessibility events) instead of sleeping a fixed time, and speech starts after the first short chunk while the rest is prepared in parallel.
-- **Careful.** Every tap is verified. If the screen did not change, it says so. Anything that pays, deletes or confirms asks first.
+- **Acts while it thinks.** On long jobs each move runs the moment the AI has written it, without waiting for the rest of the reply.
+- **Show me how.** It can teach instead of doing: a red ring marks the button to press and you do the tapping.
+- **Long jobs.** "Compare the price of this on two apps and add the cheaper one to the cart": it makes a plan, keeps notes,
+  works through several screens and apps, and notices when it is going round in circles.
+- **Careful.** Every tap is checked, in English, Hindi and Hinglish. It never presses pay or order buttons, and it asks before deleting,
+  calling or sending anything you did not ask for. Press volume down twice to stop a job at once.
 - **Smart routing.** Settings map, learned skills, grammar, on-device tool calling (Needle 3) and an optional cloud AI work together.
   AI is only used when the request needs it, and only if you switch it on.
 - **Many languages.** Several speech recognisers (Google online and offline, Whisper, Vosk) and Edge neural voices that switch
   to the language being spoken.
-- **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Nothing is sent to an AI unless you set one up.
+- **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Nothing is sent to an AI unless you set one up, and card numbers,
+  one-time codes and keys are blanked from screen text first. Banking and password apps are never sent as pictures.
 - **Nothing look.** NType 82 font, dot-matrix blob, animated chat-style mini window, dark theme with a red accent, optional Liquid Glass.
 
 ## What it can do
@@ -27,6 +33,9 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
 | Checklists | "add milk to my shopping list", "what's left on my packing list", "tick off milk" |
 | Messages and calls | "call Mom", "send hi to Rahul on Telegram", "reply to the first notification saying ok" |
 | On-screen control | "tap the second toggle", "scroll until you see Battery", "type hello in the search box" |
+| Multi-step jobs | "find the cheapest 1 TB SSD on Amazon and tell me", then "also check Flipkart" |
+| Learning | "show me how to turn on hotspot", "wallpaper kaise badle" |
+| Your own shortcuts | "when I say good night, turn off Wi-Fi" |
 | Media | "play lo-fi on Spotify", "next song", "take a selfie" |
 | Info | weather, news briefing, maps and distances, storage and battery |
 | Automation | "open YouTube every day at 10", "keep the screen awake for 6 hours" |
@@ -41,6 +50,7 @@ The full list is in [docs/FEATURES.md](docs/FEATURES.md).
 3. Download the `Nothing-Assistant-APKs` artifact, unzip it and install `app-release.apk`.
 4. Open the app and follow the welcome setup. Grant what you want under **Settings → Phone control access**.
    Screen control needs the Accessibility service; the rest is optional.
+   After updating an existing install, switch the Accessibility service off and on once so that new abilities take effect.
 
 Building locally: open the folder in Android Studio, or run `bash scripts/fetch-sherpa.sh` once and then `./gradlew assembleDebug`.
 
@@ -65,7 +75,7 @@ Put your NType fonts in `app/src/main/assets/fonts/`. The offline answers live i
 
 | Access | Unlocks |
 |---|---|
-| Accessibility | Tapping, typing, scrolling and reading other apps |
+| Accessibility | Tapping, typing, scrolling and reading other apps, the guide ring, the volume-key stop |
 | Notification access | Reading and replying to notifications |
 | Calendar, Contacts, SMS, Location | Events, calling by name, texts, navigation |
 | Display over other apps | The mini window and the task blob |
@@ -78,7 +88,7 @@ app/src/main/java/com/demon/nothingassistant/
   core/      request pipeline and controller
   intent/    grammar: commands, events, checklists, macros
   action/    executing commands, settings map, screen control
-  agent/     screen agent, skills, planning
+  agent/     long screen jobs, screen map, safety limits, saved routes, skills, planning
   access/    accessibility service, OCR, screen events
   ai/        providers, Needle, memory, offline answers, chat history
   audio/     recognisers, voices, Edge TTS, language detection

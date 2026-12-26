@@ -58,6 +58,7 @@ object IntentEngine {
         s = leadIn.replace(s, "").trim()
         s = s.replace(Regex("\\s+"), " ")
         s = trailer.replace(s, "").trim()
+        s = Hinglish.toEnglish(s)
         if (s.isEmpty()) return Command.Unknown(raw)
         val l = Canon.phrase(s.replace(',', ' '))
 

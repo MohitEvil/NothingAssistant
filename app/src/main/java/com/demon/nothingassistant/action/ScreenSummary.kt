@@ -73,7 +73,7 @@ object ScreenSummary {
     fun forAi(s: Snap, maxChars: Int = 3200): String {
         val c = content(s.lines)
         val sb = StringBuilder("App: ${s.app}\n")
-        for (l in c) { if (sb.length + l.length > maxChars) break; sb.append(l.take(300)).append('\n') }
+        for (l in c) { if (sb.length + l.length > maxChars) break; sb.append(com.demon.nothingassistant.agent.Privacy.mask(l.take(300))).append('\n') }
         return sb.toString()
     }
 

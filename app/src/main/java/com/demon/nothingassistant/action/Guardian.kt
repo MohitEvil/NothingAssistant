@@ -6,7 +6,7 @@ import com.demon.nothingassistant.access.NothingAccess
 object Guardian {
     private val risky = Regex(
         "\\b(pay|pay now|paying|payment|send money|transfer|confirm order|place order|confirm booking|book now|buy|buy now|purchase|checkout|check out|" +
-            "delete|uninstall|factory reset|reset phone|erase|wipe|format|withdraw|donate|subscribe|proceed to pay|order now|confirm payment|clear all data|clear data|remove account|sign out all)\\b|₹\\s?\\d|\\$\\s?\\d",
+            "delete|uninstall|factory reset|reset phone|erase|wipe|format|withdraw|donate|subscribe|proceed to pay|order now|confirm payment|clear all data|clear data|remove account|sign out all)\\b|₹\\s?\\d|\\$\\s?\\d|भुगतान|खरीदें|ऑर्डर करें|पैसे भेजें|हटाएं|हटाएँ|मिटाएं|डिलीट|रीसेट|अनइंस्टॉल",
         RegexOption.IGNORE_CASE
     )
 

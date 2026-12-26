@@ -5,6 +5,9 @@ import com.demon.nothingassistant.data.Provider
 import com.demon.nothingassistant.data.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -150,17 +153,7 @@ class Brain(private val settings: Settings) {
         val thinking = settings.aiThinking && !fast
         val system = (systemOverride ?: systemPrompt()) + genderClause() + "\n" + DeviceInfo.line + (if (systemOverride == null) Mem.block(userText) else "")
 
-        val messages = JSONArray()
-        if (!anthropic) messages.put(msg("system", system))
-        history.takeLast(10).forEach { messages.put(msg(it.role, it.text)) }
-        if (image == null) messages.put(msg("user", userText))
-        else {
-            val parts = JSONArray()
-            if (anthropic) parts.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", image)))
-            else parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image")))
-            parts.put(JSONObject().put("type", "text").put("text", userText))
-            messages.put(JSONObject().put("role", "user").put("content", parts))
-        }
+        val messages = messages(anthropic, system, history, userText, image)
 
         // Thinking tokens count against the limit, so leave plenty of room or answers get cut off mid-sentence.
         val room = if (fast) (if (alwaysThinks(p)) 3072 else 900) else if (big) (if (thinking) 6144 else 2048) else if (thinking) 4096 else 1024
@@ -183,6 +176,104 @@ class Brain(private val settings: Settings) {
         }
         if (reply.code !in 200..299) throw BrainException(errorMessage(reply.code, reply.body))
         return parse(reply.body, anthropic)
+    }
+
+    private fun messages(anthropic: Boolean, system: String, history: List<Turn>, userText: String, image: String?): JSONArray {
+        val messages = JSONArray()
+        if (!anthropic) messages.put(msg("system", system))
+        history.takeLast(10).forEach { messages.put(msg(it.role, it.text)) }
+        if (image == null) messages.put(msg("user", userText))
+        else {
+            val parts = JSONArray()
+            if (anthropic) parts.put(JSONObject().put("type", "image").put("source", JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", image)))
+            else parts.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image")))
+            parts.put(JSONObject().put("type", "text").put("text", userText))
+            messages.put(JSONObject().put("role", "user").put("content", parts))
+        }
+        return messages
+    }
+
+    /** Providers that turned down a live (streamed) request: they are asked the ordinary way from then on. */
+    private val noLive = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * A fast request whose reply is handed over as it is written: [onText] gets everything received so far.
+     * One attempt with the first ready provider; on failure the caller falls back to [ask].
+     */
+    suspend fun askLive(userText: String, system: String, image: String?, onText: (String) -> Unit): Result<String> = withContext(Dispatchers.IO) {
+        val p = settings.providers.toList().firstOrNull { it.ready } ?: return@withContext Result.failure(BrainException("No AI provider is set up."))
+        val tag = p.id + "|" + p.baseUrl + "|" + p.model
+        if (tag in noLive) return@withContext Result.failure(BrainException("Live replies are not offered."))
+        val base = p.baseUrl.trim().trimEnd('/')
+        val anthropic = p.id == "anthropic" || base.contains("anthropic.com")
+        val full = system + genderClause() + "\n" + DeviceInfo.line
+        val room = if (alwaysThinks(p)) 3072 else 900
+        var conn: HttpURLConnection? = null
+        // Stopping the job closes the connection at once, even while a read is waiting.
+        val closer = launch { try { awaitCancellation() } finally { conn?.disconnect() } }
+        try {
+            var code = 0
+            // Newer models want a different length field, so try both before giving up.
+            for (newStyle in if (anthropic) listOf(false) else listOf(false, true)) {
+                val body = if (anthropic) anthropicBody(p, messages(true, full, emptyList(), userText, image), full, room, false)
+                else openAiBody(p, messages(false, full, emptyList(), userText, image), room, false, useCompletionTokens = newStyle, extras = true)
+                body.put("stream", true)
+                conn?.disconnect()
+                val c = open(p, base + if (anthropic) "/messages" else "/chat/completions", anthropic)
+                conn = c
+                c.readTimeout = 45_000
+                c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                code = c.responseCode
+                if (code != 400 && code != 422) break
+            }
+            val c = conn ?: throw BrainException("No connection.")
+            if (code !in 200..299) {
+                if (code == 400 || code == 404 || code == 422) noLive.add(tag)
+                throw BrainException(errorMessage(code, c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()))
+            }
+            val reader = c.inputStream.bufferedReader(Charsets.UTF_8)
+            // Some gateways ignore the request and answer in one piece.
+            if (c.contentType?.contains("event-stream") != true) {
+                val whole = parse(reader.readText(), anthropic)
+                onText(whole)
+                return@withContext Result.success(whole)
+            }
+            val sofar = StringBuilder()
+            while (true) {
+                ensureActive()
+                val line = reader.readLine() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.substring(5).trim()
+                if (data == "[DONE]") break
+                val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                if (json.has("error") && !json.isNull("error")) throw BrainException("The AI stopped part way.")
+                val piece = if (anthropic) {
+                    if (json.optString("type") == "message_stop") break
+                    json.optJSONObject("delta")?.takeIf { it.optString("type") == "text_delta" }?.optString("text").orEmpty()
+                } else {
+                    val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                    if (delta == null || delta.isNull("content")) "" else delta.optString("content")
+                }
+                if (piece.isNotEmpty()) {
+                    sofar.append(piece)
+                    onText(sofar.toString())
+                }
+            }
+            val reply = TextClean.forDisplay(sofar.toString())
+            if (reply.isBlank()) throw BrainException("The AI sent an empty answer.")
+            Result.success(reply)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BrainException) {
+            Result.failure(e)
+        } catch (e: java.net.SocketTimeoutException) {
+            Result.failure(BrainException("${p.name} took too long to answer."))
+        } catch (e: Exception) {
+            Result.failure(BrainException("Network problem (${e.javaClass.simpleName})."))
+        } finally {
+            closer.cancel()
+            conn?.disconnect()
+        }
     }
 
     private fun anthropicBody(p: Provider, messages: JSONArray, system: String, room: Int, thinking: Boolean): JSONObject {
@@ -270,23 +361,9 @@ class Brain(private val settings: Settings) {
     }
 
     private fun post(p: Provider, url: String, body: JSONObject, anthropic: Boolean, big: Boolean = false, fast: Boolean = false): Reply {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val conn = open(p, url, anthropic)
         try {
-            conn.requestMethod = "POST"
-            conn.connectTimeout = 15_000
             conn.readTimeout = if (big) 75_000 else if (fast) 14_000 else 30_000
-            conn.doOutput = true
-            conn.setRequestProperty("Content-Type", "application/json")
-            if (anthropic) {
-                conn.setRequestProperty("x-api-key", p.key.trim())
-                conn.setRequestProperty("anthropic-version", "2023-06-01")
-            } else if (p.key.isNotBlank()) {
-                conn.setRequestProperty("Authorization", "Bearer " + p.key.trim())
-            }
-            if (p.keyless) {
-                conn.setRequestProperty("HTTP-Referer", "https://github.com/MohitEvil/NothingAssistant")
-                conn.setRequestProperty("X-Title", "Nothing Assistant")
-            }
             conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
 
             val code = try {
@@ -303,6 +380,25 @@ class Brain(private val settings: Settings) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private fun open(p: Provider, url: String, anthropic: Boolean): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.connectTimeout = 15_000
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json")
+        if (anthropic) {
+            conn.setRequestProperty("x-api-key", p.key.trim())
+            conn.setRequestProperty("anthropic-version", "2023-06-01")
+        } else if (p.key.isNotBlank()) {
+            conn.setRequestProperty("Authorization", "Bearer " + p.key.trim())
+        }
+        if (p.keyless) {
+            conn.setRequestProperty("HTTP-Referer", "https://github.com/MohitEvil/NothingAssistant")
+            conn.setRequestProperty("X-Title", "Nothing Assistant")
+        }
+        return conn
     }
 
     private fun parse(body: String, anthropic: Boolean): String {

@@ -38,6 +38,8 @@ object Ocr {
     /** The current screen as a small JPEG (base64), to show to an AI that can see pictures. Null when a screenshot isn't possible. */
     suspend fun screenJpeg(svc: AccessibilityService, maxSide: Int = 1100): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        // Banking, payment and password screens are never sent as a picture.
+        if (svc is NothingAccess && com.demon.nothingassistant.agent.Privacy.privateApp(svc.frontPackage())) return null
         return withTimeoutOrNull(8000) {
             val bmp = screenshot(svc) ?: run { kotlinx.coroutines.delay(420); screenshot(svc) } ?: return@withTimeoutOrNull null
             val k = maxSide.toFloat() / maxOf(bmp.width, bmp.height)

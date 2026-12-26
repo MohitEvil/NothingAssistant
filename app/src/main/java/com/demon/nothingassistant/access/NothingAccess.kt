@@ -53,12 +53,32 @@ class NothingAccess : AccessibilityService() {
     @Volatile var actMark = 0L
         private set
 
+    /** Counts pages and windows that opened: a press that led somewhere, not just a list that moved. */
+    @Volatile var windowCount = 0L
+        private set
+
+    private var lastVolumeDown = 0L
+
+    /** Volume down pressed twice quickly stops whatever job is running. At any other time the keys are left alone. */
+    override fun onKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode != android.view.KeyEvent.KEYCODE_VOLUME_DOWN || !com.demon.nothingassistant.service.TaskBlob.showing) return false
+        if (event.action != android.view.KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
+        if (event.eventTime - lastVolumeDown < 700) {
+            lastVolumeDown = 0
+            com.demon.nothingassistant.service.TaskBlob.onStop()
+            return true
+        }
+        lastVolumeDown = event.eventTime
+        return false
+    }
+
     private val ticks = kotlinx.coroutines.flow.MutableSharedFlow<Long>(
         replay = 0, extraBufferCapacity = 1, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
     )
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName == packageName) return // our own windows (panel, bubble) are not the app being driven
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) windowCount++
         eventCount++
         lastEventAt = android.os.SystemClock.uptimeMillis()
         rootsAt = 0L // anything read before this event is stale
@@ -872,6 +892,58 @@ class NothingAccess : AccessibilityService() {
         }
         return out
     }
+
+    // ---- What state the screen is in ----
+
+    fun keyboardOpen(): Boolean = runCatching { windows?.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD } == true }.getOrDefault(false)
+
+    /** True when the window in use covers only part of the screen: a dialog, sheet or popup. */
+    fun dialogOpen(): Boolean = runCatching {
+        val w = windows?.firstOrNull { it.isActive && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION } ?: return false
+        if (w.root?.packageName?.toString() == packageName) return false
+        val r = Rect().also { w.getBoundsInScreen(it) }
+        val dm = resources.displayMetrics
+        r.width().toLong() * r.height() < dm.widthPixels.toLong() * dm.heightPixels * 3 / 4
+    }.getOrDefault(false)
+
+    /** Which way the lists on screen can still move, so what is off screen isn't forgotten. */
+    fun scrollHints(): String {
+        var down = false
+        var up = false
+        var side = false
+        for (n in scrollables().take(3)) {
+            val ids = runCatching { n.actionList.map { it.id } }.getOrDefault(emptyList())
+            val vertical = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id in ids || AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id in ids
+            if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id in ids) down = true
+            if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id in ids) up = true
+            if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id in ids || AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id in ids) side = true
+            if (!vertical && AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in ids) down = true
+        }
+        return listOfNotNull("more below".takeIf { down }, "more above".takeIf { up }, "can swipe sideways".takeIf { side }).joinToString(", ")
+    }
+
+    private val loadingWords = Regex("^(?:loading|please wait|just a moment|fetching|searching|processing|connecting)\\b.{0,14}$", RegexOption.IGNORE_CASE)
+
+    /** A spinner or a "Loading…" line is showing: the page isn't ready to be read or pressed yet. */
+    fun isLoading(): Boolean {
+        var busy = false
+        for (r in roots()) {
+            walk(r, 900) { n ->
+                if (n.isVisibleToUser) {
+                    val cls = n.className?.toString().orEmpty()
+                    val line = n.text?.toString()?.trim().orEmpty()
+                    // A bar with a range is playback or download progress, which can sit there for minutes.
+                    if ((cls.endsWith("ProgressBar") || cls.endsWith("ProgressIndicator")) && n.rangeInfo == null) busy = true
+                    if (line.length <= 26 && loadingWords.matches(line)) busy = true
+                }
+                busy
+            }
+            if (busy) break
+        }
+        return busy
+    }
+
+    fun focusedPassword(): Boolean = runCatching { roots().any { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.isPassword == true } }.getOrDefault(false)
 
     /** Changes whenever the visible content moves, so scrolling can tell when it has reached an end. */
     fun signature(): Int {

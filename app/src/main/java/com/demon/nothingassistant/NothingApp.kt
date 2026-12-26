@@ -23,6 +23,7 @@ class NothingApp : Application() {
         com.demon.nothingassistant.action.Subject.init(this)
         com.demon.nothingassistant.action.Blackboard.init(this)
         com.demon.nothingassistant.agent.Skills.init(this)
+        com.demon.nothingassistant.agent.Routes.init(this)
         com.demon.nothingassistant.audio.Cue.recover(this)
         com.demon.nothingassistant.ai.Banter.init(this)
         com.demon.nothingassistant.ai.OfflineQa.init(this)
