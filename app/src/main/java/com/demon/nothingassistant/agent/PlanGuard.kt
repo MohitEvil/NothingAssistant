@@ -32,7 +32,7 @@ object PlanGuard {
                 is Command.Dnd -> has(t, "\\b(dnd|disturb|silent|quiet|focus|mute)\\b")
                 is Command.Rotation -> has(t, "\\b(rotat|auto.?rotate|portrait|landscape|orientation)")
                 is Command.DeleteScreenshot -> has(t, "\\b(delete|remove|erase|trash)\\b")
-                is Command.AppAction -> has(t, "\\b(uninstall|remove|force|stop|clear|cache|info|details|kill)\\b")
+                is Command.AppAction -> has(t, "\\b(uninstall|remove|force|stop|clear|cache|info|details|kill|enable|disable|freeze|unfreeze|activate|deactivate|turn on|switch on)\\b")
                 else -> true
             }
             if (!good) return false

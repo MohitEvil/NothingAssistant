@@ -17,6 +17,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -100,6 +102,12 @@ fun WelcomeScreen(
         Modifier
             .fillMaxSize()
             .glassBackdrop(palette)
+            .drawBehind {
+                // A soft wash of the accent behind the top of each page.
+                val r = size.width * 1.05f
+                val at = Offset(size.width * 0.5f, -size.width * 0.12f)
+                drawCircle(Brush.radialGradient(listOf(palette.red.copy(alpha = if (palette.isDark) 0.22f else 0.14f), Color.Transparent), center = at, radius = r), r, at)
+            }
             .systemBarsPadding()
             .imePadding()
             .padding(horizontal = 24.dp)
@@ -129,6 +137,8 @@ fun WelcomeScreen(
                 BoxWithConstraints(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     val pitch = minOf(5.dp, maxWidth / dotTextCols(inf.title))
                     Column(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 12.dp)) {
+                        Text("STEP ${i + 1} OF ${pages.size}", color = palette.muted, fontFamily = mono, fontSize = 10.sp, letterSpacing = 2.sp)
+                        Spacer(Modifier.height(14.dp))
                         LineIcon(ICONS[pg] ?: Ic.SPARKLES, palette.fg, size = 96.dp, stroke = 1.4f, accent = palette.muted, live = true)
                         Spacer(Modifier.height(26.dp))
                         DotText(text = inf.title, color = palette.fg, offColor = palette.dim.copy(alpha = 0.45f), pitch = pitch)

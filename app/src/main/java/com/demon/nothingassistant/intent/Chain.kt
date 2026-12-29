@@ -61,6 +61,19 @@ object Chain {
         return null
     }
 
+    /** How many separate things the sentence asks for. A plan with fewer steps has dropped some of them. */
+    fun clauses(raw: String): Int {
+        val s = raw.trim().trimEnd('.', '!', '?')
+        return if (!hint.containsMatchIn(s)) 1 else split(s).size.coerceAtLeast(1)
+    }
+
+    /** Whether the sentence starts with something to do, as opposed to something to talk about. */
+    fun opensWithCommand(raw: String): Boolean {
+        val first = split(raw.trim().trimEnd('.', '!', '?')).firstOrNull() ?: return false
+        val c = IntentEngine.parse(clean(first))
+        return c !is Command.Unknown && c !is Command.Question
+    }
+
     fun parse(raw: String): Command? {
         val s = raw.trim().trimEnd('.', '!', '?')
         // "send hi to demon on telegram", "message demon hi on whatsapp"
@@ -80,8 +93,8 @@ object Chain {
             steps.add(c)
         }
         val fixed = resolveIt(steps)
-        // A chain of one real step plus fillers isn't a chain.
-        return if (fixed.size >= 2) Command.Chain(fixed) else null
+        // Two clauses can merge into one command ("open Play Store and install Telegram" is just the install).
+        return when { fixed.size >= 2 -> Command.Chain(fixed); fixed.size == 1 -> fixed[0]; else -> null }
     }
 
     private val itWords = setOf("it", "that", "this", "them")
@@ -124,6 +137,14 @@ object Chain {
                         (p is Command.OpenApp && playStore.containsMatchIn(p.name)) || (p is Command.LaunchPackage && p.pkg.contains("vending"))) { out.removeAt(i); i-- } else break
                 }
                 out.add(if (q != null) Command.InstallApp(q) else Command.UiSmart("Install", ScreenAct.TAP))
+                last = out.last()
+                continue
+            }
+            // "open Spotify and play Believer": play it in Spotify, not in the default player.
+            val opened = (out.lastOrNull() as? Command.OpenApp)?.name
+            if (c is Command.PlayIn && c.app == null && opened != null) {
+                out.removeAt(out.size - 1)
+                out.add(c.copy(app = opened, video = c.video || opened.contains("tube", ignoreCase = true)))
                 last = out.last()
                 continue
             }

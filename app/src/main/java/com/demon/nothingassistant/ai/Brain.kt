@@ -22,6 +22,8 @@ data class Turn(val role: String, val text: String) // role: "user" or "assistan
 
 class BrainException(message: String) : Exception(message)
 
+private const val NO_ROOM = "The AI ran out of room before it could answer. Please try again."
+
 /**
  * Optional chat brain. Uses the user's own API key and talks straight to the provider
  * (OpenAI-style chat completions, or Anthropic's messages API). Nothing is sent unless a key is set.
@@ -149,34 +151,78 @@ class Brain(private val settings: Settings) {
     private fun call(p: Provider, history: List<Turn>, userText: String, systemOverride: String? = null, image: String? = null, big: Boolean = false, fast: Boolean = false): String {
         val base = p.baseUrl.trim().trimEnd('/')
         val anthropic = p.id == "anthropic" || base.contains("anthropic.com")
+        val tag = tagOf(p)
+        if ((limitedUntil[tag] ?: 0L) > System.currentTimeMillis()) throw BrainException(errorMessage(429, ""))
         // Fast mode (planning and screen steps): no thinking, short reply. The answer is a small JSON object, so deliberating only costs seconds.
         val thinking = settings.aiThinking && !fast
         val system = (systemOverride ?: systemPrompt()) + genderClause() + "\n" + DeviceInfo.line + (if (systemOverride == null) Mem.block(userText) else "")
 
-        val messages = messages(anthropic, system, history, userText, image)
+        var picture = image?.takeIf { sees(p) }
+        var messages = messages(anthropic, system, history, userText, picture)
 
         // Thinking tokens count against the limit, so leave plenty of room or answers get cut off mid-sentence.
-        val room = if (fast) (if (alwaysThinks(p)) 3072 else 900) else if (big) (if (thinking) 6144 else 2048) else if (thinking) 4096 else 1024
+        val roomy = router(p) || tag in thinkers || alwaysThinks(p)
+        var room = if (fast) (if (roomy) 4096 else 900) else if (big) (if (thinking) 6144 else if (roomy) 4096 else 2048) else if (thinking || roomy) 4096 else 1024
 
-        val reply: Reply = if (anthropic) {
-            var r = post(p, base + "/messages", anthropicBody(p, messages, system, room, thinking), anthropic = true, big = big, fast = fast)
-            if (r.code == 400 && thinking) r = post(p, base + "/messages", anthropicBody(p, messages, system, room, false), anthropic = true, big = big, fast = fast)
-            r
-        } else {
+        fun send(): Reply {
+            if (anthropic) {
+                var r = post(p, base + "/messages", anthropicBody(p, messages, system, room, thinking), anthropic = true, big = big, fast = fast)
+                if (r.code == 400 && thinking) r = post(p, base + "/messages", anthropicBody(p, messages, system, room, false), anthropic = true, big = big, fast = fast)
+                return r
+            }
             val url = base + "/chat/completions"
             var r = post(p, url, openAiBody(p, messages, room, thinking, useCompletionTokens = false, extras = true), anthropic = false, big = big, fast = fast)
-            // Some models reject certain fields. Retry with gentler requests before giving up.
-            if (r.code == 400 || r.code == 422) {
+            // Some models reject certain fields. Retry with gentler requests before giving up (a refused picture is not about fields).
+            if ((r.code == 400 || r.code == 422) && !blind.containsMatchIn(r.body)) {
                 r = post(p, url, openAiBody(p, messages, room, thinking, useCompletionTokens = true, extras = true), anthropic = false, big = big, fast = fast)
             }
-            if (r.code == 400 || r.code == 422) {
+            if ((r.code == 400 || r.code == 422) && !blind.containsMatchIn(r.body)) {
                 r = post(p, url, openAiBody(p, messages, room, thinking, useCompletionTokens = true, extras = false), anthropic = false, big = big, fast = fast)
             }
-            r
+            return r
         }
+
+        var reply = send()
+        // A model that only reads text: remember that, and ask again without the picture.
+        if (picture != null && reply.code in 400..422 && blind.containsMatchIn(reply.body)) {
+            textOnly.add(tag)
+            picture = null
+            messages = messages(anthropic, system, history, userText, null)
+            reply = send()
+        }
+        // A free router picks a different model each time, so one more try is worth it.
+        if (router(p) && reply.code in passing) reply = send()
+        if (reply.code == 429) limitedUntil[tag] = System.currentTimeMillis() + 45_000L
         if (reply.code !in 200..299) throw BrainException(errorMessage(reply.code, reply.body))
-        return parse(reply.body, anthropic)
+        return try {
+            parse(reply.body, anthropic)
+        } catch (e: BrainException) {
+            if (e.message != NO_ROOM) throw e
+            // It spent the whole reply thinking. Give it far more room, now and from here on.
+            thinkers.add(tag)
+            room = 8192
+            val again = send()
+            if (again.code !in 200..299) throw BrainException(errorMessage(again.code, again.body))
+            parse(again.body, anthropic)
+        }
     }
+
+    // What each model turned out to be like, learned from its own replies.
+    private val textOnly: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val thinkers: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val limitedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val blind = Regex("text input only|(?:not|n't) support(?:ed)? (?:the )?image|image input|contains an image|\\bvision|multimodal|modalit", RegexOption.IGNORE_CASE)
+    private val passing = setOf(404, 500, 502, 503, 529)
+
+    private fun tagOf(p: Provider) = p.id + "|" + p.baseUrl + "|" + p.model
+
+    /** A free router hands each request to whichever model is free: assume it reads text only and may think first. */
+    private fun router(p: Provider) = p.keyless && p.model.contains("free", ignoreCase = true)
+
+    private fun sees(p: Provider) = !router(p) && tagOf(p) !in textOnly
+
+    /** Whether a screenshot would be looked at, so none is taken for nothing. */
+    fun seesImages(): Boolean = settings.providers.toList().firstOrNull { it.ready }?.let { sees(it) } == true
 
     private fun messages(anthropic: Boolean, system: String, history: List<Turn>, userText: String, image: String?): JSONArray {
         val messages = JSONArray()
@@ -202,12 +248,14 @@ class Brain(private val settings: Settings) {
      */
     suspend fun askLive(userText: String, system: String, image: String?, onText: (String) -> Unit): Result<String> = withContext(Dispatchers.IO) {
         val p = settings.providers.toList().firstOrNull { it.ready } ?: return@withContext Result.failure(BrainException("No AI provider is set up."))
-        val tag = p.id + "|" + p.baseUrl + "|" + p.model
+        val tag = tagOf(p)
         if (tag in noLive) return@withContext Result.failure(BrainException("Live replies are not offered."))
+        if ((limitedUntil[tag] ?: 0L) > System.currentTimeMillis()) return@withContext Result.failure(BrainException(errorMessage(429, "")))
+        val picture = image?.takeIf { sees(p) }
         val base = p.baseUrl.trim().trimEnd('/')
         val anthropic = p.id == "anthropic" || base.contains("anthropic.com")
         val full = system + genderClause() + "\n" + DeviceInfo.line
-        val room = if (alwaysThinks(p)) 3072 else 900
+        val room = if (router(p) || tag in thinkers || alwaysThinks(p)) 4096 else 900
         var conn: HttpURLConnection? = null
         // Stopping the job closes the connection at once, even while a read is waiting.
         val closer = launch { try { awaitCancellation() } finally { conn?.disconnect() } }
@@ -215,8 +263,8 @@ class Brain(private val settings: Settings) {
             var code = 0
             // Newer models want a different length field, so try both before giving up.
             for (newStyle in if (anthropic) listOf(false) else listOf(false, true)) {
-                val body = if (anthropic) anthropicBody(p, messages(true, full, emptyList(), userText, image), full, room, false)
-                else openAiBody(p, messages(false, full, emptyList(), userText, image), room, false, useCompletionTokens = newStyle, extras = true)
+                val body = if (anthropic) anthropicBody(p, messages(true, full, emptyList(), userText, picture), full, room, false)
+                else openAiBody(p, messages(false, full, emptyList(), userText, picture), room, false, useCompletionTokens = newStyle, extras = true)
                 body.put("stream", true)
                 conn?.disconnect()
                 val c = open(p, base + if (anthropic) "/messages" else "/chat/completions", anthropic)
@@ -228,8 +276,12 @@ class Brain(private val settings: Settings) {
             }
             val c = conn ?: throw BrainException("No connection.")
             if (code !in 200..299) {
-                if (code == 400 || code == 404 || code == 422) noLive.add(tag)
-                throw BrainException(errorMessage(code, c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()))
+                val why = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                // A refused picture says nothing about live replies.
+                if (picture != null && blind.containsMatchIn(why)) textOnly.add(tag)
+                else if (!router(p) && (code == 400 || code == 404 || code == 422)) noLive.add(tag)
+                if (code == 429) limitedUntil[tag] = System.currentTimeMillis() + 45_000L
+                throw BrainException(errorMessage(code, why))
             }
             val reader = c.inputStream.bufferedReader(Charsets.UTF_8)
             // Some gateways ignore the request and answer in one piece.
@@ -260,7 +312,7 @@ class Brain(private val settings: Settings) {
                 }
             }
             val reply = TextClean.forDisplay(sofar.toString())
-            if (reply.isBlank()) throw BrainException("The AI sent an empty answer.")
+            if (reply.isBlank()) { thinkers.add(tag); throw BrainException("The AI sent an empty answer.") }
             Result.success(reply)
         } catch (e: CancellationException) {
             throw e
@@ -306,6 +358,7 @@ class Brain(private val settings: Settings) {
         val host = p.baseUrl.lowercase()
         val model = p.model.lowercase()
         when {
+            host.contains("kilo.ai") -> body.put("reasoning", JSONObject().put("effort", if (thinking) "medium" else "low"))
             host.contains("generativelanguage.googleapis.com") ->
                 body.put(
                     "reasoning_effort",
@@ -423,7 +476,7 @@ class Brain(private val settings: Settings) {
         var reply = TextClean.forDisplay(raw)
         if (truncated) {
             if (reply.isBlank()) {
-                throw BrainException("The AI ran out of room while thinking. Turn off Thinking mode in Settings.")
+                throw BrainException(NO_ROOM)
             }
             reply = endAtSentence(reply)
         }

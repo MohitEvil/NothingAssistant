@@ -18,12 +18,14 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.demon.nothingassistant.NothingApp
 import com.demon.nothingassistant.MainActivity
 import com.demon.nothingassistant.PanelActivity
 import com.demon.nothingassistant.R
+import com.demon.nothingassistant.ui.AccentChoices
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -183,7 +185,10 @@ class OverlayService : Service() {
             style = Paint.Style.STROKE
         }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE5232B.toInt() }
+        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val chosen = (context.applicationContext as NothingApp).settings.accent
+            color = (AccentChoices.firstOrNull { it.first == chosen } ?: AccentChoices.first()).second.toArgb()
+        }
         private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
 
         override fun onDraw(canvas: Canvas) {

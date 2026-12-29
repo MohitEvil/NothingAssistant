@@ -89,7 +89,8 @@ object UiPhrases {
             val w = m.groupValues[2]
             val ord = ordinal(w)
             val rest = m.groupValues[4].trim()
-            if (m.groupValues[1] != "open" && (ord != null || rest.isNotEmpty() || m.groupValues[3].isNotEmpty())) {
+            val content = rest.substringBefore(' ') in com.demon.nothingassistant.action.ContentPick.nouns
+            if ((m.groupValues[1] != "open" || (ord != null && content && ' ' !in rest)) && (ord != null || rest.isNotEmpty() || m.groupValues[3].isNotEmpty())) {
                 return Command.UiSmart(rest, actOf(m.groupValues[1]), nth = ord, region = if (ord == null) region(w) else null)
             }
         }
@@ -163,7 +164,7 @@ object UiPhrases {
         }
         Regex("^(enable|disable|activate|deactivate)\\s+(?:the\\s+)?(.+)$").find(t)?.let { m ->
             val label = lab(m.groupValues[2]) ?: return null
-            return Command.UiSwitch(label, m.groupValues[1].startsWith("en") || m.groupValues[1] == "activate")
+            return Command.UiSwitch(label, m.groupValues[1].startsWith("en") || m.groupValues[1] == "activate", appVerb = true)
         }
         Regex("^(?:toggle|flip)(?:\\s+(on|off))?(?:\\s+(?:the\\s+)?(.+?))?(?:\\s+(on|off))?$").find(t)?.let { m ->
             val on = (m.groupValues[1].ifEmpty { m.groupValues[3] }).let { if (it.isEmpty()) null else it == "on" }

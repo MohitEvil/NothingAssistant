@@ -58,7 +58,8 @@ fun SettingsScreen(
     onOpenLive: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenLog: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onOpenActivity: () -> Unit = {}
 ) {
     val mono = NFont.label
     Column(
@@ -136,6 +137,8 @@ fun SettingsScreen(
             Divider(palette)
             NavRow(Ic.PALETTE, "Appearance", "Theme, liquid glass, blob and animations", palette, onOpenAppearance)
             Divider(palette)
+            NavRow(Ic.HISTORY, "Activity", "Recent tasks, their steps and how long each took", palette, onOpenActivity)
+            Divider(palette)
             NavRow(Ic.SHIELD, "Access and permissions", "Phone control, app permissions, Shizuku and root", palette, onOpenAccess)
             Divider(palette)
             NavRow(Ic.TERMINAL, "Debug log", "Temporary: see what the app and voices are doing", palette, onOpenLog)
@@ -183,7 +186,7 @@ internal fun Card(palette: GlyphPalette, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .then(if (glass) Modifier.glassFill(palette, shape) else Modifier.background(palette.card, shape).border(BorderStroke(1.dp, palette.dim), shape))
+            .then(if (glass) Modifier.glassFill(palette, shape) else Modifier.background(palette.card, shape).border(BorderStroke(1.dp, palette.line), shape))
     ) { content() }
 }
 

@@ -99,16 +99,13 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sin
 
-private val ChipBlue = Color(0xFF35568A)
-private val LinkBlue = Color(0xFF8FB4FF)
-
 /** What the chat card is showing: what was asked, what came back, and whether it went wrong. */
 private data class Held(val question: String, val body: String, val failed: Boolean, val answer: LastAnswer?)
 
 /** Smoked glass: a dark (or pale) translucent body with a soft light rim. */
 private fun Modifier.smoke(p: GlyphPalette, shape: Shape): Modifier = this
     .clip(shape)
-    .background(if (p.isDark) Color(0xFF17171B).copy(alpha = 0.82f) else Color(0xFFF7F5F1).copy(alpha = 0.88f))
+    .background(p.card.copy(alpha = if (p.isDark) 0.92f else 0.94f))
     .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.isDark) 0.07f else 0.40f), Color.Transparent)))
     .border(0.8.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.isDark) 0.30f else 0.90f), Color.White.copy(alpha = 0.06f))), shape)
 
@@ -126,7 +123,7 @@ private fun Modifier.fadeEdges(edge: Dp = 16.dp): Modifier = this
         }
     }
 
-enum class PIc { Mic, Send, Stop, Speaker, SpeakerOff, Copy, Retry, Up, Down, Check }
+enum class PIc { Mic, Send, Stop, Speaker, SpeakerOff, Copy, Retry, Insert, Check }
 
 /** The small line icons of the chat window, drawn here so no icon library is needed. */
 @Composable
@@ -179,22 +176,16 @@ fun PIcon(kind: PIc, color: Color, modifier: Modifier = Modifier, dp: Dp = 20.dp
                 val head = Path().apply { moveTo(16.5f * u, 2.8f * u); lineTo(15.8f * u, 6.2f * u); lineTo(19.2f * u, 7f * u) }
                 drawPath(head, color, style = st)
             }
-            PIc.Up, PIc.Down -> {
-                val flip = kind == PIc.Down
-                val draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
-                    val hand = Path().apply {
-                        moveTo(8f * u, 11f * u); lineTo(12f * u, 3.5f * u)
-                        cubicTo(14f * u, 3f * u, 15.2f * u, 5f * u, 14.2f * u, 8f * u)
-                        lineTo(19.5f * u, 8f * u)
-                        cubicTo(21f * u, 8f * u, 22f * u, 9.2f * u, 21.6f * u, 10.6f * u)
-                        lineTo(20.2f * u, 18.6f * u)
-                        cubicTo(20f * u, 19.8f * u, 19f * u, 20.5f * u, 18f * u, 20.5f * u)
-                        lineTo(8f * u, 20.5f * u); close()
-                    }
-                    drawPath(hand, color, style = st)
-                    drawRoundRect(color, pt(3f, 11f), Size(5f * u, 9.5f * u), CornerRadius(1.2f * u), style = st)
+            // An arrow dropping into a text box.
+            PIc.Insert -> {
+                drawLine(color, pt(12f, 3f), pt(12f, 12.5f), sw, StrokeCap.Round)
+                val head = Path().apply { moveTo(8f * u, 9f * u); lineTo(12f * u, 13f * u); lineTo(16f * u, 9f * u) }
+                drawPath(head, color, style = st)
+                val box = Path().apply {
+                    moveTo(4f * u, 14f * u); lineTo(4f * u, 18f * u); quadraticBezierTo(4f * u, 20f * u, 6f * u, 20f * u)
+                    lineTo(18f * u, 20f * u); quadraticBezierTo(20f * u, 20f * u, 20f * u, 18f * u); lineTo(20f * u, 14f * u)
                 }
-                if (flip) scale(1f, -1f, pivot = Offset(size.width / 2f, size.height / 2f)) { draw() } else draw()
+                drawPath(box, color, style = st)
             }
             PIc.Check -> {
                 val p = Path().apply { moveTo(5f * u, 12.5f * u); lineTo(10f * u, 17.5f * u); lineTo(19f * u, 7f * u) }
@@ -337,7 +328,11 @@ fun ChatPanel(
     onStop: () -> Unit,
     onSilence: () -> Unit,
     onReplay: () -> Unit,
-    onTyping: () -> Unit
+    onTyping: () -> Unit,
+    trail: com.demon.nothingassistant.agent.TaskTrail? = null,
+    showMe: Boolean = false,
+    onShowMe: (Boolean) -> Unit = {},
+    onInsert: (String) -> Unit = {}
 ) {
     val st = ui.state
     val working = st == AssistantState.THINKING || st == AssistantState.EXECUTING
@@ -348,6 +343,8 @@ fun ChatPanel(
     val glassShape = RoundedCornerShape(28.dp)
     val pillShape = RoundedCornerShape(26.dp)
     val soft = if (p.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.07f)
+    // The round buttons beside the input: one step lighter than the card they sit under.
+    val chrome = if (p.isDark) androidx.compose.ui.graphics.lerp(p.card, Color.White, 0.07f) else Color(0xFFE9E6E0)
 
     // What the card shows right now.
     val live: Held? = when {
@@ -446,7 +443,7 @@ fun ChatPanel(
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         card.question,
-                                        color = if (p.isDark) Color.White.copy(alpha = 0.95f) else Color(0xFF10253F),
+                                        color = p.fg,
                                         fontSize = 16.sp,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
@@ -455,7 +452,7 @@ fun ChatPanel(
                                             .popIn(0)
                                             .widthIn(max = 280.dp)
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(if (p.isDark) ChipBlue.copy(alpha = 0.78f) else Color(0xFFD3E2FA))
+                                            .background(p.red.copy(alpha = if (p.isDark) 0.24f else 0.14f))
                                             .padding(horizontal = 16.dp, vertical = 9.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
@@ -468,9 +465,11 @@ fun ChatPanel(
 
                             // the answer
                             val body = card.body
-                            if (body.isNotBlank()) Column(Modifier.reveal(body)) {
+                            if (body.isNotBlank()) Column(Modifier.reveal(if (st == AssistantState.EXECUTING) "working" else body)) {
                                 val listed = card.answer?.takeIf { it.title != null && it.sources.isNotEmpty() }
-                                if (st == AssistantState.EXECUTING && live != null) {
+                                if (st == AssistantState.EXECUTING && live != null && trail != null && trail.active) {
+                                    LiveSteps(trail, p)
+                                } else if (st == AssistantState.EXECUTING && live != null) {
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         DotSpinner(p.fg.copy(alpha = 0.8f), dp = 16.dp)
                                         Spacer(Modifier.width(10.dp))
@@ -490,7 +489,10 @@ fun ChatPanel(
                                 } else {
                                     Row(verticalAlignment = Alignment.Top) {
                                         if (st == AssistantState.SUCCESS && live != null && !card.failed) {
-                                            AnimatedCheck(p.fg.copy(alpha = 0.92f), Modifier.padding(top = 1.dp))
+                                            AnimatedCheck(p.ok, Modifier.padding(top = 1.dp))
+                                            Spacer(Modifier.width(10.dp))
+                                        } else if (card.failed) {
+                                            FailMark(p, body, Modifier.padding(top = 3.dp))
                                             Spacer(Modifier.width(10.dp))
                                         }
                                         Column(Modifier.weight(1f).heightIn(max = 260.dp).fadeEdges(10.dp).verticalScroll(rememberScrollState())) {
@@ -501,7 +503,12 @@ fun ChatPanel(
                                 if (card.failed) {
                                     var why by remember { mutableStateOf(false) }
                                     Spacer(Modifier.height(14.dp))
-                                    Text("Why?", color = LinkBlue, fontSize = 15.sp, modifier = Modifier.clickable { why = !why }.padding(vertical = 2.dp))
+                                    val board = LocalClipboardManager.current
+                                    var sent by remember(body) { mutableStateOf(false) }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                        Text("Why?", color = p.think, fontSize = 15.sp, modifier = Modifier.clickable { why = !why }.padding(vertical = 2.dp))
+                                        Text(if (sent) "Report copied" else "Copy report", color = p.muted, fontSize = 15.sp, modifier = Modifier.clickable { board.setText(AnnotatedString(problemReport())); sent = true }.padding(vertical = 2.dp))
+                                    }
                                     AnimatedVisibility(visible = why, enter = fadeIn(tween(200)) + expandVertically(), exit = fadeOut(tween(120)) + shrinkVertically()) {
                                         Text(
                                             "I couldn’t turn that into something I can do or answer on this phone. Try different words, or turn on AI in Settings for open-ended requests.",
@@ -519,7 +526,6 @@ fun ChatPanel(
                             if (canAct) {
                                 val clip = LocalClipboardManager.current
                                 var copied by remember(body) { mutableStateOf(false) }
-                                var vote by remember(body) { mutableStateOf(0) }
                                 LaunchedEffect(copied) { if (copied) { delay(1400); copied = false } }
                                 Spacer(Modifier.height(14.dp))
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -531,17 +537,30 @@ fun ChatPanel(
                                     Spacer(Modifier.width(8.dp))
                                     Round(40.dp, soft, Modifier.popIn(120), onClick = { if (card.question.isNotBlank()) onSubmit(card.question) }) { PIcon(PIc.Retry, p.fg.copy(alpha = 0.8f), dp = 20.dp) }
                                     Spacer(Modifier.weight(1f))
-                                    Round(40.dp, if (vote == 1) p.fg.copy(alpha = 0.22f) else soft, Modifier.popIn(180), onClick = { vote = if (vote == 1) 0 else 1 }) {
-                                        PIcon(PIc.Up, p.fg.copy(alpha = if (vote == 1) 1f else 0.8f), dp = 20.dp)
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Round(40.dp, if (vote == -1) p.fg.copy(alpha = 0.22f) else soft, Modifier.popIn(240), onClick = { vote = if (vote == -1) 0 else -1 }) {
-                                        PIcon(PIc.Down, p.fg.copy(alpha = if (vote == -1) 1f else 0.8f), dp = 20.dp)
+                                    if (!card.failed) Row(
+                                        Modifier.popIn(180).clip(RoundedCornerShape(50)).background(soft).squish { onInsert(body) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        PIcon(PIc.Insert, p.fg.copy(alpha = 0.85f), dp = 20.dp)
+                                        Spacer(Modifier.width(7.dp))
+                                        Text("Insert", color = p.fg.copy(alpha = 0.9f), fontSize = 14.sp)
                                     }
                                 }
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            // ---- nothing going on: act or show, and a few things to try ----
+            AnimatedVisibility(
+                visible = appeared && !cardVisible && !working && !hearing && !speaking && text.isEmpty(),
+                enter = fadeIn(tween(260, delayMillis = 120)) + expandVertically(),
+                exit = fadeOut(tween(120)) + shrinkVertically()
+            ) {
+                Column {
+                    IdleRow(p, showMe, onShowMe, onSubmit)
                     Spacer(Modifier.height(10.dp))
                 }
             }
@@ -560,7 +579,7 @@ fun ChatPanel(
                         )
                         Round(
                             52.dp,
-                            if (hearing) p.red else if (p.isDark) Color(0xFF26262B).copy(alpha = 0.92f) else Color(0xFFE9E6E0),
+                            if (hearing) p.red else chrome,
                             onClick = { if (hearing) onTapLine() else onMic() }
                         ) { PIcon(PIc.Mic, if (hearing) Color.White else p.fg.copy(alpha = 0.9f), dp = 22.dp) }
                     }
@@ -571,7 +590,7 @@ fun ChatPanel(
                             .weight(1f)
                             .height(52.dp)
                             .smoke(p, pillShape)
-                            .aura(working || hearing, if (hearing) p.red else p.fg, amp)
+                            .aura(working || hearing, if (st == AssistantState.THINKING) p.think else p.red, amp)
                             .animateContentSize(spring(stiffness = Spring.StiffnessMedium)),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -599,7 +618,7 @@ fun ChatPanel(
                                     )
                                 }
                                 else -> Box(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentAlignment = Alignment.CenterStart) {
-                                    if (text.isEmpty()) Text("Ask anything…", color = p.muted, fontFamily = NFont.body, fontSize = 16.sp)
+                                    if (text.isEmpty()) Text(if (showMe) "Show me how to…" else "Ask anything…", color = p.muted, fontFamily = NFont.body, fontSize = 16.sp)
                                     BasicTextField(
                                         value = text,
                                         onValueChange = { text = it },
@@ -621,7 +640,7 @@ fun ChatPanel(
                     val active = working || hearing
                     Round(
                         52.dp,
-                        if (active) (if (p.isDark) Color(0xFF26262B).copy(alpha = 0.92f) else Color(0xFFE9E6E0)) else if (canSend) p.fg.copy(alpha = 0.92f) else if (p.isDark) Color(0xFF26262B).copy(alpha = 0.92f) else Color(0xFFE9E6E0),
+                        if (!active && canSend) p.fg.copy(alpha = 0.92f) else chrome,
                         onClick = { if (active) onStop() else if (canSend) submit() }
                     ) {
                         Crossfade(targetState = active, animationSpec = tween(140), label = "sendstop") { a ->

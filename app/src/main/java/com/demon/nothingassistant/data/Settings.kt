@@ -186,6 +186,14 @@ class Settings(context: Context) {
         private set
     /** red, amber, mint, blue, white */
     var accent by mutableStateOf(sp.getString("accent", "red") ?: "red")
+    /** Dark surfaces: 0 graphite (soft layers), 1 true black (AMOLED). */
+    var surface by mutableIntStateOf(sp.getInt("surface", 0))
+    /** Show the last few steps on the floating card while a task runs. */
+    var stepList by mutableStateOf(sp.getBoolean("step_list", true))
+    /** Keep a record of the last tasks for the Activity page. */
+    var keepActivity by mutableStateOf(sp.getBoolean("keep_activity", true))
+    /** Point at buttons instead of pressing them. Deliberately not saved: it starts off every time. */
+    var showMe by mutableStateOf(false)
         private set
 
     // Voice replies and conversation
@@ -423,6 +431,14 @@ class Settings(context: Context) {
     fun setBlob(v: Boolean) { blob = v; sp.edit().putBoolean("blob", v).apply() }
     @JvmName("applyTyping")
     fun setTyping(v: Boolean) { typing = v; sp.edit().putBoolean("typing", v).apply() }
+    @JvmName("applySurface")
+    fun setSurface(v: Int) { surface = v; sp.edit().putInt("surface", v).apply() }
+    @JvmName("applyStepList")
+    fun setStepList(v: Boolean) { stepList = v; sp.edit().putBoolean("step_list", v).apply() }
+    @JvmName("applyKeepActivity")
+    fun setKeepActivity(v: Boolean) { keepActivity = v; sp.edit().putBoolean("keep_activity", v).apply() }
+    @JvmName("applyShowMe")
+    fun setShowMe(v: Boolean) { showMe = v }
     @JvmName("applyAccent")
     fun setAccent(v: String) { accent = v; sp.edit().putString("accent", v).apply() }
     @JvmName("applySpeakReplies")

@@ -252,6 +252,17 @@ class UiControl(context: Context) {
                 back(svc, 2)
                 ActionResult.Success("Cleared $label's cache.")
             }
+            AppOp.ENABLE, AppOp.DISABLE -> {
+                val on = op == AppOp.ENABLE
+                val word = if (on) "Enable" else "Disable"
+                val b = svc.waitFind(listOf(word), 3000) ?: return@withContext ActionResult.Failure("I opened $label's info, but there's no $word button on it.")
+                if (!b.isEnabled) return@withContext ActionResult.Failure("Android doesn't allow $label to be disabled.")
+                svc.clickSure(b)
+                // Disabling asks once more in a dialog.
+                if (!on) svc.waitFind(listOf("Disable app", "OK"), 2000)?.let { svc.click(it) }
+                settle(250)
+                ActionResult.Success("")
+            }
             else -> ActionResult.Failure("Not something I can do here.")
         }
     }

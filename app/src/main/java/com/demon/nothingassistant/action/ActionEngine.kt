@@ -72,6 +72,7 @@ class ActionEngine(context: Context) {
     private val device by lazy { DeviceActions(app) { priv.shell(it) } }
     private val bgScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val smart = SmartUi(ui, app)
+    private val apps = AppControl(app)
     private val notify = NotifyActions(app)
     /** Set by the controller so open-ended jobs can ask the user's AI provider. */
     var visionProvider: () -> Boolean = { true }
@@ -174,7 +175,7 @@ class ActionEngine(context: Context) {
         Command.Undo -> undo()
         is Command.SetDefaultAssistant -> ui.setDefaultAssistant(cmd.name)
         Command.UiRepeat -> lastScreen?.let { runSuspendInner(it) } ?: ActionResult.Failure("I don't have anything to repeat yet.")
-        is Command.UiX -> smart.run(cmd)
+        is Command.UiX -> (cmd as? Command.UiSwitch)?.let { appByVerb(it) } ?: smart.run(cmd)
         is Command.Weather -> Weather.now(cmd.place, cmd.tomorrow)
         is Command.Nav -> nav.run(cmd)
         is Command.Priv -> priv.run(cmd)
@@ -222,8 +223,11 @@ class ActionEngine(context: Context) {
         is Command.UiFind -> smart.find(cmd.label)
         Command.ReadScreen -> ui.readScreen()
         Command.LockScreen -> ui.lockScreen() ?: system.lock()
-        is Command.AppAction ->
-            if (cmd.op == AppOp.FORCE_STOP || cmd.op == AppOp.CLEAR_CACHE) appTask(cmd) else run(cmd)
+        is Command.AppAction -> when (cmd.op) {
+            AppOp.FORCE_STOP, AppOp.CLEAR_CACHE -> appTask(cmd)
+            AppOp.ENABLE, AppOp.DISABLE -> appSwitch(cmd)
+            else -> run(cmd)
+        }
         else -> run(cmd)
     }
 
@@ -239,7 +243,7 @@ class ActionEngine(context: Context) {
             if (r is ActionResult.Confirm) {
                 // Screen taps are never guessed inside a chain: stop and ask, so the wrong chat or button is never pressed.
                 val gc = r.command
-                if (gc is Command.UiSmart && gc.approved) {
+                if ((gc is Command.UiSmart && gc.approved) || gc is Command.AppAction) {
                     // A risky tap (Pay, Delete...): ask, and if the answer is yes, do it and carry on with the rest of the steps.
                     return ActionResult.Confirm(r.title, r.detail, r.spoken, Command.Chain(listOf<Command>(gc) + c.steps.drop(i + 1)), r.declineMessage, r.declineAsFailure)
                 }
@@ -268,7 +272,46 @@ class ActionEngine(context: Context) {
     /** True for commands that take a moment because they drive another screen. */
     fun isSlow(cmd: Command): Boolean = cmd is Command.Screen || cmd is Command.Weather || cmd is Command.Priv || cmd is Command.Task || cmd is Command.News || cmd is Command.Nav || cmd is Command.AppSearch || cmd is Command.SmartSearch || cmd is Command.PlayIn || cmd is Command.InstallApp || cmd is Command.UpdateApp || cmd is Command.SetDefaultAssistant || cmd is Command.ReadSms || cmd === Command.DeleteScreenshot || cmd is Command.Summarize || (cmd is Command.Search && !cmd.inBrowser) || cmd === Command.Undo || cmd is Command.Toggle || cmd is Command.SetValue || cmd is Command.GlobalAction ||
         cmd is Command.UiTap || cmd is Command.UiFind || cmd is Command.UiType || cmd is Command.UiScroll || cmd === Command.ReadScreen ||
-        (cmd is Command.AppAction && (cmd.op == AppOp.FORCE_STOP || cmd.op == AppOp.CLEAR_CACHE))
+        (cmd is Command.AppAction && (cmd.op == AppOp.FORCE_STOP || cmd.op == AppOp.CLEAR_CACHE || cmd.op == AppOp.ENABLE || cmd.op == AppOp.DISABLE))
+
+    /** "Enable Chrome", "disable Facebook": instantly with Shizuku or root, otherwise on the app's info page. Checked either way. */
+    private suspend fun appSwitch(c: Command.AppAction): ActionResult {
+        val on = c.op == AppOp.ENABLE
+        val a = c.pkg?.let { apps.byPackage(it) } ?: apps.find(c.name, wantDisabled = on)
+            ?: return ActionResult.Failure("I couldn't find an app called ${c.name}.")
+        if (a.enabled == on) return ActionResult.Success("${a.label} is already ${if (on) "enabled" else "disabled"}.")
+        if (!on) {
+            if (apps.vital(a.pkg)) return ActionResult.Failure("The phone needs ${a.label}, so I won't disable it.")
+            if (c.pkg == null) return ActionResult.Confirm(
+                title = "Disable ${a.label}?",
+                detail = "It stays on the phone but won't run or show in your apps until you enable it again.",
+                spoken = "Disable ${a.label}?",
+                command = c.copy(pkg = a.pkg),
+                declineMessage = "Okay. I won't touch it."
+            )
+        }
+        if (apps.setQuietly(a.pkg, on)) return ActionResult.Success("${a.label} is ${if (on) "enabled" else "disabled"}.")
+        val r = ui.appTask(c.op, a.pkg, a.label)
+        // The package manager has the last word on whether it worked.
+        repeat(12) {
+            if (apps.byPackage(a.pkg)?.enabled == on) return ActionResult.Success("${a.label} is ${if (on) "enabled" else "disabled"}.")
+            if (r !is ActionResult.Success) return r
+            delay(150)
+        }
+        return ActionResult.Failure("I pressed it, but ${a.label} is still ${if (on) "disabled" else "enabled"}.")
+    }
+
+    /** "Enable chrome" with no "app" in it: an app of exactly that name, unless the screen has a switch of that name. */
+    private suspend fun appByVerb(c: Command.UiSwitch): ActionResult? {
+        val on = c.on ?: return null
+        if (!c.appVerb || c.label.isBlank()) return null
+        val a = apps.find(c.label, wantDisabled = on, exactOnly = true) ?: return null
+        val seen = NothingAccess.instance?.candidates().orEmpty()
+        val switchHere = seen.any { it.checkable } && seen.any { Targeting.score(c.label, it.label) >= 90 }
+        if (switchHere) return null
+        if (a.enabled != on) return appSwitch(Command.AppAction(if (on) AppOp.ENABLE else AppOp.DISABLE, c.label))
+        return ActionResult.Success("${a.label} is already ${if (on) "enabled" else "disabled"}.")
+    }
 
     private suspend fun appTask(c: Command.AppAction): ActionResult {
         val hit: AppHit = if (c.pkg != null) {

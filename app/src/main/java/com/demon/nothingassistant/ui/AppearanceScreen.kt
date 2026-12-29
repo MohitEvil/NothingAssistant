@@ -59,6 +59,14 @@ fun AppearanceScreen(settings: Settings, palette: GlyphPalette, onClose: () -> U
         }
 
         Spacer(Modifier.height(24.dp))
+        SectionLabel("DARK SURFACE", palette)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("GRAPHITE" to 0, "TRUE BLACK" to 1).forEach { (name, v) ->
+                Chip(name, settings.surface == v, palette) { settings.setSurface(v) }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
         SectionLabel("STYLE", palette)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf("NOTHING" to 0, "LIQUID GLASS" to 1, "MINIMAL GLASS" to 2).forEach { (name, v) ->
@@ -77,7 +85,7 @@ fun AppearanceScreen(settings: Settings, palette: GlyphPalette, onClose: () -> U
 
         Spacer(Modifier.height(24.dp))
         SectionLabel("ACCENT", palette)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             AccentChoices.forEach { (name, color) ->
                 val sel = settings.accent == name
                 Box(
@@ -93,6 +101,8 @@ fun AppearanceScreen(settings: Settings, palette: GlyphPalette, onClose: () -> U
         Spacer(Modifier.height(24.dp))
         SectionLabel("MOTION", palette)
         Card(palette) {
+            ToggleRow("Step list while working", "The floating card shows the last few steps and their times", settings.stepList, palette) { settings.setStepList(it) }
+            Divider(palette)
             ToggleRow("Dot blob", "A living dot-matrix blob while it listens, thinks and works. Off draws the ring", settings.blob, palette) { settings.setBlob(it) }
             Divider(palette)
             ToggleRow("Typing text", "Words appear one by one as the assistant speaks", settings.typing, palette) { settings.setTyping(it) }

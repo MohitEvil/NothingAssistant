@@ -145,6 +145,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
 
     /** Saved on the phone: survives restarts, so follow-ups keep their context. */
     private val history = com.demon.nothingassistant.ai.ChatHistory(context)
+    /** The steps of the task in hand, shown on the floating card and in the small window. */
+    val trail = com.demon.nothingassistant.agent.TaskTrail { SystemClock.uptimeMillis() }
+    private var confirmJob: kotlinx.coroutines.Job? = null
     private var confirmTries = 0
 
     private val speech: SpeechEngine = SpeechEngine(context, object : SpeechEngine.Listener {
@@ -348,7 +351,23 @@ class AssistantController(private val context: Context, val settings: Settings) 
             runJob("[resume]", raw)
             return true
         }
+        // "You can see it right there, it's called …": advice on the job that just stalled.
+        if (com.demon.nothingassistant.intent.TaskHint.matches(t)) {
+            runJob("[resume] also: $t", raw)
+            return true
+        }
         return false
+    }
+
+    /** The last command that failed, and when: advice said right after it belongs to it. */
+    @Volatile private var lastFailed: Pair<String, Long>? = null
+
+    private fun hintReply(raw: String): Boolean {
+        val (what, at) = lastFailed ?: return false
+        if (SystemClock.uptimeMillis() - at > 120_000L || !brain.configured() || !com.demon.nothingassistant.intent.TaskHint.matches(raw)) return false
+        lastFailed = null
+        runJob("$what. The user adds: ${raw.trim()}", raw)
+        return true
     }
 
     /** A question from the job: say it, then listen for the answer. */
@@ -564,7 +583,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
         liveFails = 0
         val awaiting = awaitingMore
         awaitingMore = false
-        if (jobReply(raw)) return
+        if (jobReply(raw) || hintReply(raw)) return
         // Dictating a notification reply: "ok" or "thanks" may be the reply itself, never an exit.
         if (com.demon.nothingassistant.intent.NotifyState.active()) { runCommand(raw); return }
         if (com.demon.nothingassistant.intent.DictState.active()) {
@@ -705,6 +724,9 @@ class AssistantController(private val context: Context, val settings: Settings) 
             // "open display time out settings" parses as a named setting, and a loose name match would only ask "did you mean…?". A deeper option the map knows goes straight there.
             if (grammar is Command.OpenSetting) com.demon.nothingassistant.action.SettingsMap.navGoal(text)?.takeIf { it.entry.path.size >= 2 && it.entry.depth < it.entry.path.size }?.let { m -> AppLog.d("route", "settings map (named): ${m.entry.crumbs}"); return Command.Task(text) }
         }
+        // A chain the grammar read in full runs as said, at once: a planner can only drop steps from it.
+        val vagueStep = (grammar as? Command.Chain)?.steps?.any { it is Command.OpenApp && it.name.trim().split(Regex("\\s+")).size >= 3 } == true
+        if (grammar is Command.Chain && !vagueStep) { AppLog.d("route", "tier1/2 chain of ${grammar.steps.size}"); return grammar }
         // A plan that worked before for this very sentence: replay it, offline, with no model.
         if (!known || grammar is Command.Chain) {
             com.demon.nothingassistant.agent.Skills.find(text)?.let { (pat, calls) ->
@@ -725,14 +747,17 @@ class AssistantController(private val context: Context, val settings: Settings) 
         // Anything else needs planning. Needle 3 (on the phone) and the cloud AI start together and the first good plan wins,
         // so a slow network never holds back what the phone can already work out.
         class Planned(val command: Command, val raw: org.json.JSONArray?)
+        // A plan with fewer steps than the sentence asks for has left something out.
+        val asked = com.demon.nothingassistant.intent.Chain.clauses(text)
+        fun whole(c: Command) = c is Command.Task || stepCount(c) >= asked
         suspend fun cloudPlan(): Planned? {
             if (!aiOn) return null
-            val c = runCatching { kotlinx.coroutines.withTimeoutOrNull(7_000L) { planner.cloud(text, history.recent()) } }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command) } ?: return null
+            val c = runCatching { kotlinx.coroutines.withTimeoutOrNull(7_000L) { planner.cloud(text, history.recent()) } }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command) && whole(it.command) } ?: return null
             AppLog.d("route", "cloud"); return Planned(c.command, c.raw)
         }
         suspend fun needlePlan(): Planned? {
             val n = runCatching { planner.needle(text) }.getOrNull()?.takeIf { com.demon.nothingassistant.agent.PlanGuard.ok(text, it.command).also { ok -> if (!ok) AppLog.d("route", "needle plan rejected: not backed by the words said") } } ?: return null
-            val better = !known || n.confidence >= 0.8 || stepCount(n.command) > stepCount(grammar)
+            val better = whole(n.command) && (!known || n.confidence >= 0.8 || stepCount(n.command) > stepCount(grammar))
             if (!better) return null
             AppLog.d("route", "needle"); return Planned(n.command, n.raw)
         }
@@ -744,6 +769,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
         val won: Planned? = if (first != null) { n.cancel(); c.cancel(); first } else n.await() ?: c.await()
         if (won != null) { pendingLearn = text to won.raw; return won.command }
         if (known) { AppLog.d("route", "grammar"); return grammar }
+        // Several things were asked for and no plan covered them all: the screen agent takes the whole job.
+        if (asked >= 2 && aiOn && com.demon.nothingassistant.intent.Chain.opensWithCommand(text)) return Command.Task(text)
         return null
     }
 
@@ -783,7 +810,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
             // "Open the second result", "read the first one", "copy that", "share that": about the answer just shown.
             if (resultCommand(text)) return@launch
             // "Do it again", "and Bluetooth too": built from what just worked.
-            com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { execute(it, text); return@launch }
+            com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { if (settings.showMe && !onlyTells(it)) guideInstead(text) else execute(it, text); return@launch }
             // "Show me how…": point at the buttons instead of pressing them.
             com.demon.nothingassistant.intent.GuidePhrases.parse(text)?.let { ask ->
                 val ready = com.demon.nothingassistant.access.NothingAccess.instance != null &&
@@ -798,10 +825,63 @@ class AssistantController(private val context: Context, val settings: Settings) 
             val plan = if (com.demon.nothingassistant.intent.Ask.answerOnly(text, grammar)) null else route(text, grammar)
             when {
                 plan == null -> chat(text, question = false)
+                // "Show me" is switched on: whatever would have been done is pointed out instead.
+                settings.showMe && !onlyTells(plan) -> guideInstead(text)
                 plan is Command.SendSms -> prepareSms(plan, text)
                 else -> execute(plan, text)
             }
         }
+    }
+
+    /** Requests that only read something out: they stay as they are while "Show me" is on. */
+    private fun onlyTells(c: Command): Boolean =
+        c is Command.Question || c is Command.Unknown || c is Command.News || c is Command.Weather || c is Command.Notifications ||
+            c is Command.ReadScreen || c is Command.ReadSms || c is Command.Summarize || c is Command.Battery || c is Command.TimeNow ||
+            c is Command.DateToday || c is Command.Agenda || c is Command.Status || c is Command.ReadClipboard || c is Command.ShowAlarms ||
+            c is Command.Say || (c is Command.Search && !c.inBrowser)
+
+    /** Points at the buttons for [text] without pressing any of them, or says why it can't. */
+    private suspend fun guideInstead(text: String) {
+        val ready = com.demon.nothingassistant.access.NothingAccess.instance != null &&
+            (brain.configured() || com.demon.nothingassistant.action.SettingsMap.find(text) != null)
+        if (ready) execute(Command.Task(com.demon.nothingassistant.agent.ScreenAgent.GUIDE + text), text)
+        else fail("\"Show me\" needs phone control switched on, and AI for anything outside Settings. Nothing was done.", text)
+    }
+
+    /** Writes the answer into the text box of the app underneath; copies it when there is no box to write in. */
+    fun insertAnswer(body: String) {
+        val wasOpen = com.demon.nothingassistant.PanelActivity.hide()
+        scope.launch {
+            delay(if (wasOpen) 650L else 100L)
+            val typed = com.demon.nothingassistant.access.NothingAccess.instance?.setText(body) == true
+            if (!typed) {
+                (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("answer", body))
+                android.widget.Toast.makeText(context, "No text box found. Copied, so you can paste it.", android.widget.Toast.LENGTH_LONG).show()
+            }
+            com.demon.nothingassistant.service.WindowAnchor.release()
+        }
+    }
+
+    /** Closes off the step trail: keeps a record of the task and lets the blob show how it went. */
+    private fun endTrail(state: AssistantState) {
+        trail.finish()
+        val log = com.demon.nothingassistant.auto.ActivityStore
+        val outcome = when {
+            state == AssistantState.IDLE || state == AssistantState.LISTENING -> log.STOPPED
+            state == AssistantState.FAILURE -> log.FAILED
+            state == AssistantState.CONFIRMING || actions.jobs.asking || actions.jobs.resumable -> log.WAITING
+            else -> log.DONE
+        }
+        if (settings.keepActivity && trail.goal.isNotBlank()) {
+            val mask = { s: String -> com.demon.nothingassistant.agent.Privacy.mask(s) }
+            log.add(context, com.demon.nothingassistant.auto.ActivityStore.Entry(
+                System.currentTimeMillis(), mask(trail.goal), outcome, trail.elapsed(),
+                trail.steps.map { com.demon.nothingassistant.auto.ActivityStore.Step(mask(it.label()), it.ms(SystemClock.uptimeMillis())) }
+            ))
+        }
+        val blob = com.demon.nothingassistant.service.TaskBlob
+        if (outcome == log.DONE || outcome == log.FAILED) blob.finish(outcome == log.DONE) else blob.hide()
     }
 
     /** Saving, listing and deleting shortcuts. True when [said] was about that. */
@@ -879,6 +959,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
                     return
                 }
                 history.addPair(text, result.message, "action")
+                if (cmd is Command.Screen || cmd is Command.AppAction || cmd is Command.OpenSetting || cmd is Command.Task) lastFailed = text to SystemClock.uptimeMillis()
                 replayPattern?.let { com.demon.nothingassistant.agent.Skills.failed(it) }
                 pendingLearn = null; replayPattern = null
                 awaitingApp = if (result.message.startsWith("Which app")) when (cmd) {
@@ -1212,11 +1293,19 @@ class AssistantController(private val context: Context, val settings: Settings) 
         return true
     }
 
-    private fun askConfirm(pending: PendingConfirm, text: String) {
+    private fun askConfirm(question: PendingConfirm, text: String) {
         confirmTries = 0
         val token = ++flow
+        val pending = question.copy(deadline = SystemClock.uptimeMillis() + CONFIRM_MS)
         transition(AssistantState.CONFIRMING, "", text, pending = pending)
         haptics.lightTap()
+        // No answer in time counts as "no": a yes / no about paying or sending must not wait around.
+        confirmJob?.cancel()
+        confirmJob = scope.launch {
+            delay(CONFIRM_MS)
+            val open = _ui.value.pending
+            if (open != null && open.deadline == pending.deadline) { silenceInput(); decline(open) }
+        }
         // With voice on, ask out loud, then listen for yes / no. Otherwise the buttons do the job.
         if (settings.speakReplies && voice.available) {
             voice.speak(pending.spoken) { if (token == flow) beginListening(Mode.CONFIRM) }
@@ -1585,7 +1674,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
     ) {
         // The small blob stays on screen for the whole of a task, so it can always be stopped or changed.
         if (state == AssistantState.EXECUTING) {
-            com.demon.nothingassistant.service.TaskBlob.show(context, status.ifBlank { "Working…" })
+            trail.step(transcript, status)
+            com.demon.nothingassistant.service.TaskBlob.show(context, trail)
             // While a job runs through other screens the big window steps aside: the bubble and its live caption show the work.
             if (!panelHidden && PanelActivity.visible && panelHideJob?.isActive != true) {
                 panelHideJob = scope.launch {
@@ -1594,7 +1684,12 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 }
             }
         } else {
-            com.demon.nothingassistant.service.TaskBlob.hide()
+            // A task that stops to think (reading web results, say) is still the same task.
+            if (state == AssistantState.THINKING && trail.active) {
+                trail.step(trail.goal, status)
+                com.demon.nothingassistant.service.TaskBlob.show(context, trail)
+            } else if (trail.active) endTrail(state)
+            else if (!com.demon.nothingassistant.service.TaskBlob.finishing) com.demon.nothingassistant.service.TaskBlob.hide()
             panelHideJob?.cancel()
             if (panelHidden) {
                 panelHidden = false

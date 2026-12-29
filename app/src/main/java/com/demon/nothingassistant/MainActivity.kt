@@ -28,17 +28,16 @@ import com.demon.nothingassistant.core.AssistantController
 import com.demon.nothingassistant.data.Settings
 import com.demon.nothingassistant.data.ThemeMode
 import com.demon.nothingassistant.service.OverlayService
+import com.demon.nothingassistant.ui.paletteFor
 import com.demon.nothingassistant.ui.AccessScreen
 import com.demon.nothingassistant.ui.AiScreen
 import com.demon.nothingassistant.ui.AiVoiceScreen
 import com.demon.nothingassistant.ui.AssistantScreen
-import com.demon.nothingassistant.ui.DarkPalette
-import com.demon.nothingassistant.ui.LightPalette
 import com.demon.nothingassistant.ui.AppearanceScreen
-import com.demon.nothingassistant.ui.withAccent
 import com.demon.nothingassistant.ui.LocalUiStyle
 import com.demon.nothingassistant.ui.UiStyle
 import com.demon.nothingassistant.ui.LogScreen
+import com.demon.nothingassistant.ui.ActivityScreen
 import com.demon.nothingassistant.ui.MemoryScreen
 import com.demon.nothingassistant.ui.PersonaScreen
 import com.demon.nothingassistant.ui.VoiceScreen
@@ -121,13 +120,14 @@ class MainActivity : ComponentActivity() {
         var showLog by remember { mutableStateOf(false) }
         var showLive by remember { mutableStateOf(false) }
         var showAppearance by remember { mutableStateOf(false) }
+        var showActivity by remember { mutableStateOf(false) }
 
         val dark = when (settings.theme) {
             ThemeMode.DARK -> true
             ThemeMode.LIGHT -> false
             else -> isSystemInDarkTheme()
         }
-        val palette = (if (dark) DarkPalette else LightPalette).withAccent(settings.accent)
+        val palette = paletteFor(dark, settings.surface, settings.accent)
         val perf = rememberPerfMode(settings)
 
         // Keep the screen awake only while the assistant is actively working.
@@ -165,6 +165,7 @@ class MainActivity : ComponentActivity() {
             if (autoStart) {
                 autoStart = false
                 showSettings = false
+                showActivity = false
                 if (!settings.onboarded) settings.setOnboarded(true) // launched by the bubble or the assist gesture: already set up
                 if (ui.state == AssistantState.IDLE || ui.state == AssistantState.SUCCESS || ui.state == AssistantState.FAILURE) {
                     startOrAsk()
@@ -184,9 +185,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        BackHandler(enabled = showLive || showAppearance || showLog || showAi || showAiVoice || showAccess || showSettings || showPersona || showMemory || showVoice || ui.state != AssistantState.IDLE) {
+        BackHandler(enabled = showLive || showActivity || showAppearance || showLog || showAi || showAiVoice || showAccess || showSettings || showPersona || showMemory || showVoice || ui.state != AssistantState.IDLE) {
             when {
                 showLive -> { controller.stopLive(); showLive = false }
+                showActivity -> showActivity = false
                 showAppearance -> showAppearance = false
                 showLog -> showLog = false
                 showVoice -> showVoice = false
@@ -236,6 +238,12 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onClose = { showAccess = false }
+            )
+        } else if (showActivity) {
+            ActivityScreen(
+                settings = settings, palette = palette,
+                onRunAgain = { showActivity = false; showSettings = false; controller.submitText(it) },
+                onClose = { showActivity = false }
             )
         } else if (showMemory) {
             MemoryScreen(settings = settings, palette = palette, open = memoryFile, onOpen = { memoryFile = it }, onClose = { showMemory = false; memoryFile = null })
@@ -318,6 +326,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onOpenAppearance = { showAppearance = true },
                 onOpenLog = { showLog = true },
+                onOpenActivity = { showActivity = true },
                 onClose = { showSettings = false }
             )
         } else {

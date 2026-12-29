@@ -12,6 +12,7 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
   (accessibility events) instead of sleeping a fixed time, and speech starts after the first short chunk while the rest is prepared in parallel.
 - **Acts while it thinks.** On long jobs each move runs the moment the AI has written it, without waiting for the rest of the reply.
 - **Show me how.** It can teach instead of doing: a red ring marks the button to press and you do the tapping.
+- **See what it is doing.** A small card shows each step and how long it took; the Activity page keeps the recent tasks.
 - **Long jobs.** "Compare the price of this on two apps and add the cheaper one to the cart": it makes a plan, keeps notes,
   works through several screens and apps, and notices when it is going round in circles.
 - **Careful.** Every tap is checked, in English, Hindi and Hinglish. It never presses pay or order buttons, and it asks before deleting,
@@ -22,17 +23,18 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
   to the language being spoken.
 - **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Nothing is sent to an AI unless you set one up, and card numbers,
   one-time codes and keys are blanked from screen text first. Banking and password apps are never sent as pictures.
-- **Nothing look.** NType 82 font, dot-matrix blob, animated chat-style mini window, dark theme with a red accent, optional Liquid Glass.
+- **Nothing look.** NType 82 font, dot-matrix blob, animated chat-style mini window, graphite or true-black dark theme,
+  seven accents, optional Liquid Glass.
 
 ## What it can do
 
 | Area | Examples |
 |---|---|
-| Apps and settings | "open Telegram", "open display timeout settings", "turn on developer options", "dark mode off" |
+| Apps and settings | "open Telegram", "enable Chrome", "open display timeout settings", "dark mode off" |
 | Calendar and reminders | "schedule a meeting with Rahul tomorrow at 5 pm", "remind me to drink water every day at 11" |
 | Checklists | "add milk to my shopping list", "what's left on my packing list", "tick off milk" |
 | Messages and calls | "call Mom", "send hi to Rahul on Telegram", "reply to the first notification saying ok" |
-| On-screen control | "tap the second toggle", "scroll until you see Battery", "type hello in the search box" |
+| On-screen control | "tap the second toggle", "play the third video", "type hello in the search box" |
 | Multi-step jobs | "find the cheapest 1 TB SSD on Amazon and tell me", then "also check Flipkart" |
 | Learning | "show me how to turn on hotspot", "wallpaper kaise badle" |
 | Your own shortcuts | "when I say good night, turn off Wi-Fi" |

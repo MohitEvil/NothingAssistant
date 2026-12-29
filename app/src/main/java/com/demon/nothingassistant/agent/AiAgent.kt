@@ -51,6 +51,7 @@ class AiAgent(
         var running = 0
         var noImage = false
         var lastFailed = false
+        var waited = false
         /** "Done" was already turned down once because nothing had changed. */
         var doubted = false
         var sends = 0
@@ -145,6 +146,9 @@ class AiAgent(
         var turns = 0
         var badReplies = 0
         var idle = 0
+        var lastScreen = 0
+        var still = 0
+        var failures = 0
         while (turns < MAX_TURNS && j.memory.count < MAX_MOVES) {
             turns++
             if (SystemClock.elapsedRealtime() - started > RUN_MS) break
@@ -152,10 +156,15 @@ class AiAgent(
             val svc = NothingAccess.instance
             progress(label(j, if (turns == 1) "Reading the screen…" else "Thinking about the next step…"))
             val view = look(j, svc)
+            // Turn after turn on an unchanged screen is not progress: say so instead of using up the free allowance.
+            still = if (view.fp == lastScreen && !j.waited) still + 1 else 0
+            lastScreen = view.fp
+            j.waited = false
+            if (still >= STUCK || failures >= STUCK + 1) return ActionResult.Failure("I'm not getting anywhere on this screen, so I stopped. " + recap(j) + " Tell me what to tap, or what you can see.")
             val warning = j.memory.see(view.fp)
             val needImage = turns == 1 || view.real < 5 || j.lastFailed || warning != null
             val turnStart = SystemClock.elapsedRealtime()
-            val img = if (!j.noImage && needImage && vision() && svc != null) runCatching { Ocr.screenJpeg(svc, 720) }.getOrNull() else null
+            val img = if (!j.noImage && needImage && vision() && b.seesImages() && svc != null) runCatching { Ocr.screenJpeg(svc, 720) }.getOrNull() else null
             val q = j.memory.block(j.goal) + (warning?.let { "\n\nWARNING: $it" } ?: "") + "\n\nSCREEN NOW:\n" + view.text + hint + com.demon.nothingassistant.ai.Mem.systemBlock(j.goal) + com.demon.nothingassistant.ai.Mem.appBlock(appName(view.pkg))
 
             // First try acts on each move as soon as it has been written.
@@ -163,6 +172,7 @@ class AiAgent(
             early.end?.let { return it }
             if (early.ran > 0) {
                 AppLog.d("aiagent", "turn $turns: ${early.ran} move(s) in ${SystemClock.elapsedRealtime() - turnStart} ms")
+                failures = if (j.lastFailed) failures + 1 else 0
                 badReplies = 0; idle = 0
                 early.reply?.let { parse(it) }?.let { remember(j, it) }
                 if (j.memory.refusals >= 6) return ActionResult.Failure("I was going round in circles, so I stopped. " + recap(j))
@@ -171,17 +181,19 @@ class AiAgent(
 
             var reply: String? = early.reply
             var error = ""
-            if (reply == null) for (attempt in 1..4) {
-                val useImg = if (attempt <= 2) img else null
+            if (reply == null) for (attempt in 1..3) {
+                val useImg = if (attempt == 1) img else null
                 val r = b.ask(emptyList(), q, system(), useImg, big = true, fast = true)
                 reply = r.getOrNull()
                 if (reply != null) break
                 error = r.exceptionOrNull()?.message.orEmpty()
-                if (useImg != null && attempt == 2) j.noImage = true
+                if (useImg != null && attempt == 1) j.noImage = true
                 AppLog.d("aiagent", "ask failed (attempt $attempt): $error")
-                if (error.contains("key was rejected") || error.contains("No AI provider") || error.contains("limit is used up")) break
-                progress(if (error.contains("rate limited")) "The AI needs a breath…" else "Asking the AI again…")
-                delay(if (error.contains("rate limited")) 4000L * attempt else 1000L * attempt)
+                // Asking again cannot help with these, and every ask counts against the allowance.
+                if (error.contains("key was rejected") || error.contains("No AI provider") || error.contains("limit is used up") ||
+                    error.contains("rate limited") || error.contains("No internet") || attempt == 3) break
+                progress("Asking the AI again…")
+                delay(800L * attempt)
             }
             if (reply == null) return ActionResult.Failure(friendlyAiError(error) + " " + recap(j) + " Say continue to try again from here.")
 
@@ -216,6 +228,7 @@ class AiAgent(
                     return finish(j, action, o, view)
                 }
                 val out = step(j, o, i, view)
+                failures = if (out.ok) 0 else failures + 1
                 if (out.end != null) return out.end
                 if (!out.ok) break
             }
@@ -228,7 +241,14 @@ class AiAgent(
         val svc = NothingAccess.instance
         val now = if (i == 0) seen else look(j, svc)
         o.optString("app_note").takeIf { it.length in 6..160 && it != "null" }?.let { j.tips.add(now.pkg to it) }
-        return move(j, o, o.optString("action"), now, svc, fromReply = i == 0)
+        val action = o.optString("action")
+        // Waiting on a download or reading a long list leaves the screen as it is, and that is fine.
+        if (action == "wait" || action == "wait_for" || action == "collect") j.waited = true
+        val out = move(j, o, action, now, svc, fromReply = i == 0)
+        // What was tried and what came of it, so a stalled job can be read from the log. Typed text is left out.
+        val what = if (action == "type") "" else o.optString("text").ifBlank { o.optString("name") }.take(30)
+        AppLog.d("aiagent", "$action $what ${if (out.ok) "ok" else "failed: " + out.note.take(60)}")
+        return out
     }
 
     /** What a streamed turn did: the whole reply if it was read to the end, and how many moves already ran. */
@@ -860,7 +880,8 @@ class AiAgent(
     }
 
     private companion object {
-        const val MAX_TURNS = 45
+        const val MAX_TURNS = 30
+        const val STUCK = 5
         const val MAX_MOVES = 90
         const val MAX_BATCH = 8
         const val RUN_MS = 8 * 60_000L

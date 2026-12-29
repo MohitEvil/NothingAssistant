@@ -7,7 +7,7 @@ enum class LevelAction { UP, DOWN, SET, AUTO }
 enum class VolStream { MEDIA, RING, ALARM, NOTIFICATION, CALL }
 enum class RingerMode { SILENT, VIBRATE, NORMAL }
 enum class StatusKind { STORAGE, RAM, NETWORK, WIFI, BLUETOOTH, AIRPLANE, DND, BRIGHTNESS }
-enum class AppOp { INFO, UNINSTALL, FORCE_STOP, CLEAR_CACHE }
+enum class AppOp { INFO, UNINSTALL, FORCE_STOP, CLEAR_CACHE, ENABLE, DISABLE }
 enum class GlobalKey { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS, SCREENSHOT, POWER_MENU, SPLIT }
 enum class TapKind { TAP, LONG, DOUBLE }
 enum class SwipeDir { LEFT, RIGHT, UP, DOWN }
@@ -253,7 +253,11 @@ sealed class Command {
 
     /** [pkg] is set once the user confirmed a close match. */
     data class AppAction(val op: AppOp, val name: String, val pkg: String? = null) : Command() {
-        override fun describe() = "Finding $name…"
+        override fun describe() = when (op) {
+            AppOp.ENABLE -> "Enabling $name…"
+            AppOp.DISABLE -> "Disabling $name…"
+            else -> "Finding $name…"
+        }
     }
 
     data class CopyText(val text: String) : Command() {
@@ -393,7 +397,8 @@ sealed class Command {
     }
 
     /** Switch a toggle on or off on the current screen ([on] null = flip it). [label] may be empty, "it" or a name. */
-    data class UiSwitch(val label: String, val on: Boolean?) : UiX() {
+    /** [appVerb]: said with "enable" or "disable", so the name may also be a whole app. */
+    data class UiSwitch(val label: String, val on: Boolean?, val appVerb: Boolean = false) : UiX() {
         override fun describe() = "Switching…"
     }
 

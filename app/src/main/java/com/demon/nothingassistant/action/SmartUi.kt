@@ -112,6 +112,7 @@ class SmartUi(private val ui: UiControl, context: Context) {
         var (name, kind) = if (pronoun) mem!!.label to Targeting.Kind.ANY else Targeting.split(target)
         // "the third video": with a position, a content word only says what kind of thing, not which one.
         if (!pronoun && (c.nth != null || c.region != null) && target.isNotBlank() && Targeting.words(target).all { it in Targeting.kindWordSet }) name = ""
+        if (!pronoun && c.rel == null && c.nth != null && target.lowercase() in ContentPick.nouns) content(svc, c, target.lowercase())?.let { return it }
         if (name.isBlank() && kind == Targeting.Kind.ANY && c.nth == null && c.region == null) return ActionResult.Failure("Which one should I ${verb(c.act)}?")
         AppLog.d("ui", "smart '$name' kind=$kind nth=${c.nth} region=${c.region} act=${c.act}")
         var found = locate(svc, name, kind, c.nth, c.region, if (pronoun) mem!!.rect else null)
@@ -141,6 +142,43 @@ class SmartUi(private val ui: UiControl, context: Context) {
         }
     }
 
+
+    /**
+     * The nth video, result or post: waits for the page to fill, counts content only, and scrolls on when there
+     * aren't enough yet. Null when the page has nothing that looks like content, so the ordinary way is tried.
+     */
+    private suspend fun content(svc: NothingAccess, c: Command.UiSmart, noun: String): ActionResult? {
+        val nth = c.nth ?: return null
+        fun look(): List<NothingAccess.Cand> {
+            val all = svc.candidates().filter { it.clickable && !it.editable }
+            val boxes = all.map { ContentPick.Box((listOf(it.label) + it.alts).joinToString(" "), it.hit.left, it.hit.top, it.hit.right, it.hit.bottom) }
+            return ContentPick.pick(boxes, noun, dm.widthPixels, dm.heightPixels).map { all[it] }
+        }
+        // A page that has just opened fills in over a second or two.
+        val end = System.currentTimeMillis() + 5000
+        var list = look()
+        while (list.isEmpty() && System.currentTimeMillis() < end) {
+            svc.awaitChange(svc.eventCount, 250)
+            list = look()
+        }
+        if (list.isEmpty()) return null
+        if (nth < 0) return act(svc, list[(list.size + nth).coerceAtLeast(0)], c.act, approved = c.approved)
+        fun id(x: NothingAccess.Cand) = x.label.ifBlank { x.hit.flattenToString() }
+        val counted = LinkedHashSet<String>()
+        var scrolls = 0
+        while (true) {
+            for (item in list) {
+                if (counted.add(id(item)) && counted.size == nth) return act(svc, item, c.act, approved = c.approved)
+            }
+            if (scrolls++ >= 6 || !svc.canScroll()) break
+            val before = svc.signature()
+            svc.scrollDir("down")
+            settle(450)
+            if (svc.signature() == before) break
+            list = look()
+        }
+        return ActionResult.Failure("I could only count ${counted.size} here, not $nth.")
+    }
 
     /** The tree has nothing: read the pixels, and act where the words are. */
     private suspend fun ocrFallback(svc: NothingAccess, name: String, act: ScreenAct, approved: Boolean = false): ActionResult? {

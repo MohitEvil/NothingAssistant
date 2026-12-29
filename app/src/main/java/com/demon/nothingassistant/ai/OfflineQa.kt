@@ -2,6 +2,8 @@ package com.demon.nothingassistant.ai
 
 import android.content.Context
 import android.util.JsonReader
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.util.zip.GZIPInputStream
 
@@ -37,15 +39,33 @@ object OfflineQa {
 
     private fun norm(s: String) = s.lowercase().replace("’", "").replace("'", "").replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
 
+    /** The build tools unpack a .gz asset and drop the extension, so the file may arrive under either name, packed or not. */
+    private fun openData(ctx: Context): InputStream? {
+        for (name in listOf("offline_qa.json", "offline_qa.json.gz")) {
+            val input = BufferedInputStream(runCatching { ctx.assets.open(name) }.getOrNull() ?: continue)
+            input.mark(2)
+            val packed = input.read() == 0x1f && input.read() == 0x8b
+            input.reset()
+            return if (packed) GZIPInputStream(input) else input
+        }
+        return null
+    }
+
     @Synchronized
     private fun load() {
         if (loaded || failed) return
         val ctx = appContext ?: run { failed = true; return }
         try {
+            val data = openData(ctx) ?: run {
+                // The 2 MB knowledge file isn't in this build: carry on without it.
+                com.demon.nothingassistant.debug.AppLog.d("offlineqa", "The offline Q&A file is not in this build. Add app/src/main/assets/offline_qa.json.gz to the project.")
+                failed = true
+                return
+            }
             val intern = HashMap<String, String>()
             fun i(s: String) = intern.getOrPut(s) { s }
             val list = ArrayList<Entry>(6500)
-            JsonReader(InputStreamReader(GZIPInputStream(ctx.assets.open("offline_qa.json.gz")), Charsets.UTF_8)).use { r ->
+            JsonReader(InputStreamReader(data, Charsets.UTF_8)).use { r ->
                 r.beginArray()
                 while (r.hasNext()) {
                     r.beginArray()
@@ -76,10 +96,6 @@ object OfflineQa {
             entries = list.toTypedArray()
             index = HashMap(post.mapValues { it.value.toIntArray() })
             loaded = true
-        } catch (t: java.io.FileNotFoundException) {
-            // The 2 MB knowledge file isn't in this build: no stack trace, just carry on without it.
-            com.demon.nothingassistant.debug.AppLog.d("offlineqa", "offline_qa.json.gz is not in this build, so the offline Q&A is off. Add app/src/main/assets/offline_qa.json.gz to the project.")
-            failed = true
         } catch (t: Throwable) {
             com.demon.nothingassistant.debug.AppLog.e("offlineqa", "load failed", t)
             failed = true

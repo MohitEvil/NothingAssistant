@@ -31,7 +31,7 @@ object Skills {
         }
         // Clean out shortcuts saved by an older build that don't match what the sentence says ("screen time out" -> timer).
         val before = list.size
-        list.removeAll { s -> runCatching { Tools.toPlan(JSONArray(s.calls))?.let { !PlanGuard.ok(s.pattern, it) } ?: false }.getOrDefault(false) }
+        list.removeAll { s -> runCatching { Tools.toPlan(JSONArray(s.calls))?.let { !PlanGuard.ok(s.pattern, it) || lostSteps(s.pattern, it) } ?: false }.getOrDefault(false) }
         if (list.size != before) { AppLog.d("skills", "removed ${before - list.size} saved shortcut(s) that didn't match their sentence"); save() }
     }
 
@@ -43,6 +43,10 @@ object Skills {
 
     private fun norm(t: String) = t.lowercase().replace(Regex("^(?:hey |ok |okay |please |can you |could you |would you )+"), "")
         .replace(Regex("[^\\p{L}\\p{N} ]+"), " ").replace(Regex("\\s+"), " ").trim()
+
+    /** "open youtube and play first video" saved as just "open youtube": the plan does less than was asked. */
+    private fun lostSteps(text: String, plan: Command) =
+        plan !is Command.Task && (if (plan is Command.Chain) plan.steps.size else 1) < com.demon.nothingassistant.intent.Chain.clauses(text)
 
     private fun numbers(t: String) = Regex("\\d+").findAll(t).map { it.value }.toList()
 
@@ -74,7 +78,7 @@ object Skills {
         if (n.length < 6) return
         if ((banned[n] ?: 0L) > System.currentTimeMillis()) return
         // Only plans backed by what was said are worth keeping.
-        if (runCatching { Tools.toPlan(calls)?.let { !PlanGuard.ok(text, it) } ?: false }.getOrDefault(false)) return
+        if (runCatching { Tools.toPlan(calls)?.let { !PlanGuard.ok(text, it) || lostSteps(text, it) } ?: false }.getOrDefault(false)) return
         lastPat = n; lastAt = System.currentTimeMillis()
         val raw = calls.toString()
         val old = list.firstOrNull { it.pattern == n }

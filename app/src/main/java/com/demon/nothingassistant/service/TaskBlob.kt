@@ -21,6 +21,10 @@ import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import androidx.compose.ui.graphics.toArgb
+import com.demon.nothingassistant.NothingApp
+import com.demon.nothingassistant.agent.TaskTrail
+import com.demon.nothingassistant.ui.AccentChoices
 
 /**
  * A small dot-matrix blob that stays on screen while the assistant works through other apps.
@@ -34,7 +38,7 @@ object TaskBlob {
     private var wm: WindowManager? = null
     private var lp: WindowManager.LayoutParams? = null
     private var appCtx: Context? = null
-    private var cap: android.widget.TextView? = null
+    private var cap: TaskCard? = null
     private var capLp: WindowManager.LayoutParams? = null
 
     /** Wired by the controller. */
@@ -42,12 +46,20 @@ object TaskBlob {
     /** Press and hold: the user wants to say something about the running task (drop it, change it, or nothing). */
     @Volatile var onHold: () -> Unit = {}
 
-    val showing: Boolean get() = view != null
+    val showing: Boolean get() = view != null && !finishing
 
-    fun show(ctx: Context, label: String) {
+    /** True for the second or so in which the blob shows how the task ended, before it leaves. */
+    @Volatile var finishing = false
+        private set
+    private val leave = Runnable { remove() }
+
+    /** Shows the blob and its step card for the task in [trail], or refreshes them. */
+    fun show(ctx: Context, trail: TaskTrail) {
         main.post {
             appCtx = ctx.applicationContext
-            view?.let { it.label = label; it.invalidate(); setCaption(label); return@post }
+            // A result still on show from the last task makes way for the new one.
+            if (finishing) remove()
+            view?.let { it.thinking = trail.thinking; it.invalidate(); cap?.refresh(); cap?.post { place() }; return@post }
             val svc = NothingAccess.instance
             val base: Context = svc ?: ctx.applicationContext
             val type = if (svc != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
@@ -63,50 +75,42 @@ object TaskBlob {
             p.gravity = Gravity.TOP or Gravity.START
             p.x = m.widthPixels - w - (10 * d).toInt()
             p.y = (m.heightPixels * 0.62f).toInt()
-            val v = BlobView(base, d)
-            v.label = label
+            val settings = (ctx.applicationContext as NothingApp).settings
+            val accent = (AccentChoices.firstOrNull { it.first == settings.accent } ?: AccentChoices.first()).second.toArgb()
+            val v = BlobView(base, d, accent)
+            v.thinking = trail.thinking
             runCatching {
                 val manager = base.getSystemService(WindowManager::class.java)
                 manager.addView(v, p)
                 wm = manager; lp = p; view = v
                 v.begin()
-                addCaption(base, manager, d, label)
+                addCard(base, manager, TaskCard(base, trail, accent, settings.stepList))
             }
         }
     }
 
-    fun update(label: String) { main.post { view?.let { it.label = label }; setCaption(label) } }
-
-    /** A small live caption under (or over) the bubble: what the assistant is doing right now. It never takes touches. */
-    private fun addCaption(base: Context, manager: WindowManager, d: Float, label: String) {
-        val type = lp?.type ?: return
-        val t = android.widget.TextView(base)
-        t.setTextColor(Color.WHITE)
-        t.textSize = 12f
-        t.typeface = com.demon.nothingassistant.ui.NFont.native
-        t.maxLines = 2
-        t.ellipsize = android.text.TextUtils.TruncateAt.END
-        t.maxWidth = (230 * d).toInt()
-        t.gravity = Gravity.CENTER
-        t.setPadding((12 * d).toInt(), (7 * d).toInt(), (12 * d).toInt(), (7 * d).toInt())
-        t.background = android.graphics.drawable.GradientDrawable().apply {
-            setColor(0xE6000000.toInt()); cornerRadius = 16 * d; setStroke((1 * d).toInt().coerceAtLeast(1), 0x55FFFFFF)
+    /** Draws a tick or a "!" on the blob for a moment, then removes it. */
+    fun finish(ok: Boolean) {
+        main.post {
+            val v = view ?: return@post
+            finishing = true
+            cap?.let { c -> runCatching { wm?.removeView(c) } }
+            cap = null; capLp = null
+            v.result(ok)
+            main.postDelayed(leave, 1200)
         }
-        t.text = label
+    }
+
+    /** The step card under (or over) the blob. It never takes touches. */
+    private fun addCard(base: Context, manager: WindowManager, card: TaskCard) {
+        val type = lp?.type ?: return
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
         p.gravity = Gravity.TOP or Gravity.START
-        runCatching { manager.addView(t, p); cap = t; capLp = p; place() }
-    }
-
-    private fun setCaption(label: String) {
-        val t = cap ?: return
-        if (t.text.toString() == label) return
-        t.text = label
-        t.post { place() }
+        runCatching { manager.addView(card, p); cap = card; capLp = p; place() }
     }
 
     /** Puts the caption just below the bubble (above it near the bottom), kept inside the screen. */
@@ -129,15 +133,17 @@ object TaskBlob {
     /** Called when the bubble moves (dragged or stepping aside). */
     fun follow() { main.post { place() } }
 
-    fun hide() {
-        main.post {
-            val v = view ?: return@post
-            view = null
-            v.end()
-            runCatching { wm?.removeView(v) }
-            cap?.let { c -> runCatching { wm?.removeView(c) } }
-            cap = null; capLp = null
-        }
+    fun hide() { main.post { remove() } }
+
+    private fun remove() {
+        main.removeCallbacks(leave)
+        finishing = false
+        val v = view ?: return
+        view = null
+        v.end()
+        runCatching { wm?.removeView(v) }
+        cap?.let { c -> runCatching { wm?.removeView(c) } }
+        cap = null; capLp = null
     }
 
     /** Runs [block] with the blob invisible (so it never appears in a screenshot or is read as text on screen). */
@@ -165,8 +171,11 @@ object TaskBlob {
     /** Called from gesture code on a worker thread: steps the blob aside and gives the window a moment to move. */
     fun clear(x: Float, y: Float) { if (dodge(x, y)) try { Thread.sleep(120) } catch (_: InterruptedException) { } }
 
-    private class BlobView(ctx: Context, val d: Float) : View(ctx) {
-        var label = ""
+    private class BlobView(ctx: Context, val d: Float, private val accent: Int) : View(ctx) {
+        var thinking = false
+        /** null while running; then true for done, false for failed. */
+        private var ok: Boolean? = null
+        private var resultAt = 0L
         private var running = false
         private var downAt = 0L
         private var sx = 0f; private var sy = 0f; private var startX = 0; private var startY = 0
@@ -175,12 +184,28 @@ object TaskBlob {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
         private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE5232B.toInt() }
-        private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 11f * d; typeface = com.demon.nothingassistant.ui.NFont.native; textAlign = Paint.Align.CENTER; letterSpacing = 0.12f }
+        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+        private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+        private val arc = RectF()
         private val holdCheck = Runnable {
             if (!moved) { long = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onHold() }
         }
-        private val tick = object : Runnable { override fun run() { if (running) { invalidate(); main.postDelayed(this, 40) } } }
+        private var frame = 0
+        private val tick = object : Runnable {
+            override fun run() {
+                if (!running) return
+                invalidate()
+                // The card's clock only needs a few redraws a second.
+                if (++frame % 6 == 0) cap?.invalidate()
+                main.postDelayed(this, 40)
+            }
+        }
+
+        fun result(success: Boolean) {
+            ok = success; resultAt = SystemClock.uptimeMillis()
+            main.removeCallbacks(holdCheck)
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+        }
 
         fun begin() { running = true; main.post(tick) }
         fun end() { running = false; main.removeCallbacks(tick); main.removeCallbacks(holdCheck) }
@@ -189,6 +214,7 @@ object TaskBlob {
             val t = SystemClock.uptimeMillis()
             val cx = width / 2f; val cy = height / 2f; val r = width / 2f - 2 * d
             val pulse = 0.5f + 0.5f * sin(t / 420.0).toFloat()
+            ok?.let { drawResult(c, it, cx, cy, r, t - resultAt); return }
             c.drawCircle(cx, cy, r, fill)
             rim.alpha = (120 + 100 * pulse).toInt()
             c.drawCircle(cx, cy, r, rim)
@@ -203,10 +229,37 @@ object TaskBlob {
             }
             dot.alpha = 255
             c.drawCircle(cx, cy, (2.4f + 1.2f * pulse) * d, dot)
+            // A blue arc sweeping the rim: looking and deciding, nothing is being touched.
+            if (thinking) {
+                mark.color = 0xFF7EAFFF.toInt(); mark.strokeWidth = 2.4f * d
+                arc.set(cx - r, cy - r, cx + r, cy + r)
+                c.drawArc(arc, (t % 1100L) / 1100f * 360f, 80f, false, mark)
+            }
+        }
+
+        private fun drawResult(c: Canvas, success: Boolean, cx: Float, cy: Float, r: Float, age: Long) {
+            val k = (age / 320f).coerceIn(0f, 1f)
+            val tint = if (success) 0xFF38C98B.toInt() else 0xFFFF5577.toInt()
+            // One short shake for a failure.
+            val x = cx + if (!success && age < 400L) sin(age / 25.0).toFloat() * 4f * d * (1f - age / 400f) else 0f
+            c.drawCircle(x, cy, r, fill)
+            mark.color = tint; mark.strokeWidth = 2.2f * d
+            c.drawCircle(x, cy, r, mark)
+            mark.strokeWidth = 3.4f * d
+            if (success) {
+                val a = (k / 0.4f).coerceAtMost(1f)
+                val b = ((k - 0.4f) / 0.6f).coerceIn(0f, 1f)
+                c.drawLine(x - 11 * d, cy + 1 * d, x - 11 * d + 7 * d * a, cy + 1 * d + 7 * d * a, mark)
+                if (b > 0f) c.drawLine(x - 4 * d, cy + 8 * d, x - 4 * d + 15 * d * b, cy + 8 * d - 16 * d * b, mark)
+            } else {
+                c.drawLine(x, cy - 10 * d, x, cy + 2 * d, mark)
+                c.drawPoint(x, cy + 10 * d, mark)
+            }
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val p = lp ?: return false
+            if (ok != null) return true
             val m = resources.displayMetrics
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {

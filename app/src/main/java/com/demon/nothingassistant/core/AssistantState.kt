@@ -16,6 +16,9 @@ enum class AssistantState {
     FAILURE
 }
 
+/** How long a yes / no question waits before it counts as "no". */
+const val CONFIRM_MS = 30_000L
+
 /** A question the user must answer (yes / no, by voice or by tapping) before [command] runs. */
 data class PendingConfirm(
     val title: String,
@@ -24,7 +27,9 @@ data class PendingConfirm(
     val command: Command,
     val declineMessage: String,
     /** True shows the decline as a failure ("couldn't find the app"); false just says it and closes. */
-    val declineAsFailure: Boolean = true
+    val declineAsFailure: Boolean = true,
+    /** uptimeMillis at which an unanswered question counts as "no". */
+    val deadline: Long = 0L
 )
 
 /** The last thing the assistant said, kept on screen after it finishes speaking so it can be copied, shared or followed up. */

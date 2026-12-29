@@ -74,6 +74,9 @@ object IntentEngine {
         // Several steps in one sentence: "open telegram and message demon hi"
         Chain.parse(s)?.let { return it }
 
+        // "enable the Chrome app", before "… in settings" is read as the name of a settings page.
+        AppControlPhrases.parse(s)?.let { return it }
+
         // Search / play / install inside apps (before the generic web search and play grammar)
         AppPhrases.parse(s, l)?.let { return it }
         DictState.parse(s)?.let { return it }

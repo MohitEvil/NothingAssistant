@@ -51,6 +51,7 @@ object AppPhrases {
 
         // play
         if (!Regex("^play\\b", I).containsMatchIn(t)) return null
+        nthOnScreen(t)?.let { return it }
         Regex("^play(?: me)? (.+?) (?:on|in|using|with|from|through|via|inside) (?:the |my )?(.+?)(?: app)?$", I).find(t)?.let { m ->
             val thing = m.groupValues[1].trim()
             val app = m.groupValues[2].trim()
@@ -73,6 +74,24 @@ object AppPhrases {
             return Command.PlayIn(null, cleanThing(thing), videoWords.containsMatchIn(thing))
         }
         return null
+    }
+
+    private val places = mapOf(
+        "first" to 1, "1st" to 1, "second" to 2, "2nd" to 2, "third" to 3, "3rd" to 3, "fourth" to 4, "4th" to 4, "fifth" to 5, "5th" to 5,
+        "sixth" to 6, "6th" to 6, "seventh" to 7, "7th" to 7, "eighth" to 8, "8th" to 8, "ninth" to 9, "9th" to 9, "tenth" to 10, "10th" to 10, "last" to -1
+    )
+    private val nth = Regex(
+        "^play(?: me)?(?: the)? (${places.keys.joinToString("|")}) (video|song|track|result|one|item|reel|short|clip|episode|movie)" +
+            "(?: (?:here|on (?:the |this )?(?:screen|page|list)))?(?: (?:on|in) (?:the )?(.+?)(?: app)?)?(?: please)?$", I
+    )
+
+    /** "Play the third video": the one in that place on screen, not a title to search for. */
+    private fun nthOnScreen(t: String): Command? {
+        val m = nth.find(t) ?: return null
+        val noun = m.groupValues[2].lowercase()
+        val tap = Command.UiSmart(if (noun == "one") "item" else noun, ScreenAct.TAP, nth = places[m.groupValues[1].lowercase()])
+        val app = m.groupValues[3].trim()
+        return if (app.isEmpty()) tap else Command.Chain(listOf(Command.OpenApp(app), tap))
     }
 
     /** "the song believer" -> "believer"; keeps "video" words out of the search text. */

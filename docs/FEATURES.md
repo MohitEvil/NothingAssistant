@@ -25,6 +25,7 @@ Saying "no" makes it look deeper instead of giving up. Questions and commands ar
 | timer, alarm, reminders | Clock app / spoken reminder |
 | call or text a contact | Fuzzy contact match, always confirmed |
 | play / pause / next / previous, play X on a music app | Media keys and in-app search |
+| enable / disable an app ("enable Chrome in settings") | Finds disabled apps too; checked afterwards. Disabling asks first |
 | battery, time, date, storage, RAM, network status | Read-outs |
 | weather (here or any city) | Open-Meteo, no key |
 | news briefing, latest news about X | About ten headlines |
@@ -58,8 +59,13 @@ to remove one. A shortcut goes through the same safety checks as anything else y
   roughly a tenth of a second, a slow one is waited for, never longer than the old fixed delay.
 - Duplicate matches are ranked (clickable, enabled, not an input field) and, when still unclear, it asks "the second one?".
 - Relations and memory: "the stop button in front of Telegram", "click the last one", "click it".
+- **By place:** "play the third video", "open the second result", "play first video on YouTube". Only real content is counted
+  (not toolbars, chips, ads or bottom bars), and it scrolls on when there aren't enough on screen.
 - Text recognition (on-device OCR) is used when an app exposes no accessibility text.
-- A small blob stays on screen during a task: tap to stop, hold to pause and speak.
+- A small blob stays on screen during a task: tap to stop, hold to pause and speak. A blue arc on its rim means it is looking
+  and deciding; at the end it shows a green tick, or a red "!" with a shake.
+- **Live steps.** A card beside the blob shows what you asked, the time so far, the last steps with how long each took and the
+  one happening now. It never takes touches, and can be shortened under Appearance.
 
 ## 5. Long jobs
 
@@ -69,7 +75,10 @@ to remove one. A shortcut goes through the same safety checks as anything else y
 - **Several moves at a time** when the next steps are predictable, each one waiting for its button to appear.
 - **Looks before it presses.** If the screen changed while it was thinking, nothing is pressed and it reads the screen again.
 - **Whole lists** are read in one go, for comparing and finding.
-- **No going in circles.** A move that changed nothing is not repeated endlessly; it is told to take another way, and stops if it cannot.
+- **No going in circles.** A move that changed nothing is not repeated endlessly; it is told to take another way, and it stops
+  when several turns in a row get nowhere.
+- **Tell it what you see.** After a stall, "you can see it right there, it's called …" carries the job on with that tip.
+- **Careful with the free allowance.** It stops at once on a rate limit, and doesn't send pictures to models that only read text.
 - **Checks before saying done.** If the last move changed nothing, it looks again before reporting success.
 - **Several tasks in one request** are done in order, and each is reported, even when one of them cannot be done.
 - **Tips per app.** It may note how an app works (where a button hides) and use that the next time that app is in front. The notes
@@ -92,6 +101,15 @@ to remove one. A shortcut goes through the same safety checks as anything else y
 "Show me how to turn on hotspot", "guide me through changing the ringtone", "wallpaper kaise badle". A red ring marks what to press,
 the step is spoken, and **you** do the tapping: it never presses anything in this mode. When you need to scroll, an arrow says which
 way. Settings pages work offline from the settings map; other things need a cloud AI. Tap the blob or press volume down twice to stop.
+
+The mini window also has a **Do it / Show me** switch. With **Show me** on, anything that would press or change something is
+pointed out instead; requests that only read something to you work as usual. It starts switched off every time.
+
+### Activity
+
+**Settings → Activity** lists the last 40 tasks that worked through other apps, by day: whether each finished, failed, was stopped
+or is waiting for you, and every step with its time. **Run again** repeats a request and **Copy** copies its steps. The list stays
+on the phone, long numbers and codes are blanked, and you can clear it or stop keeping it.
 
 ## 6. Settings by name
 
@@ -135,6 +153,13 @@ Without it everything falls back to the normal methods.
 
 Nothing theme (dark, red accent by default), NType 82 font, dot-matrix listening blob, a chat-style mini window with animated
 listening, working and success states, and an optional Liquid Glass look. Appearance has Nothing, Minimal Glass and Liquid Glass.
+
+- **Dark surfaces:** Graphite (soft layers, the default) or True black.
+- **Accents:** Nothing red, amber, mint, blue, white, ember and violet. The blob and the floating bubble follow it.
+- **One colour per state** everywhere: green for done, amber for waiting on you, pink-red for failed, blue for thinking.
+- **Yes / no questions** show a 30 second ring. No answer counts as "no".
+- **In the mini window:** things to try when it is empty, **Insert** to write an answer into the text box of the app underneath
+  (copied instead if there is none), and **Copy report** on a failure, with numbers and keys blanked, for a bug report.
 
 ## Not included on purpose
 

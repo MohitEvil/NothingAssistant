@@ -1,0 +1,63 @@
+package com.demon.nothingassistant.action
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import com.demon.nothingassistant.priv.Priv
+
+/**
+ * Whole apps, disabled ones included. A disabled app has no launcher icon, so the ordinary app list can't see it.
+ */
+class AppControl(private val app: Context) {
+    class Installed(val pkg: String, val label: String, val enabled: Boolean)
+
+    private fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun all(): List<Installed> = runCatching {
+        val pm = app.packageManager
+        pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS).map { i: ApplicationInfo ->
+            Installed(i.packageName, pm.getApplicationLabel(i).toString(), i.enabled)
+        }
+    }.getOrDefault(emptyList())
+
+    fun byPackage(pkg: String): Installed? = runCatching {
+        val pm = app.packageManager
+        val i = pm.getApplicationInfo(pkg, PackageManager.MATCH_DISABLED_COMPONENTS)
+        Installed(pkg, pm.getApplicationLabel(i).toString(), i.enabled)
+    }.getOrNull()
+
+    /**
+     * The app called [name]. With several of one name, the one in the state that can be changed wins.
+     * [exactOnly] leaves out "maps" for "Google Maps".
+     */
+    fun find(name: String, wantDisabled: Boolean, exactOnly: Boolean = false): Installed? {
+        val q = key(name.removeSuffix(" app"))
+        if (q.length < 2) return null
+        val apps = all()
+        val exact = apps.filter { key(it.label) == q }
+        if (exact.isNotEmpty()) return exact.firstOrNull { it.enabled != wantDisabled } ?: exact.first()
+        if (exactOnly) return null
+        val word = apps.filter { a -> a.label.split(Regex("[^\\p{L}\\p{N}]+")).any { key(it) == q } }
+        return word.firstOrNull { it.enabled != wantDisabled }?.takeIf { word.count { w -> w.enabled != wantDisabled } == 1 } ?: word.singleOrNull()
+    }
+
+    /** Apps the phone can't do without: the home screen, keyboard, settings and this assistant. */
+    fun vital(pkg: String): Boolean {
+        val home = runCatching {
+            app.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        }.getOrNull()
+        val keyboard = runCatching {
+            android.provider.Settings.Secure.getString(app.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
+        }.getOrNull()
+        return pkg == app.packageName || pkg == home || pkg == keyboard ||
+            pkg in setOf("android", "com.android.systemui", "com.android.settings", "com.android.phone", "com.google.android.gms")
+    }
+
+    /** Switches the app with Shizuku or root. False when neither is there or it didn't take. */
+    suspend fun setQuietly(pkg: String, on: Boolean): Boolean {
+        if (!Priv.available()) return false
+        Priv.sh(if (on) "pm enable $pkg" else "pm disable-user --user 0 $pkg")
+        return byPackage(pkg)?.enabled == on
+    }
+}

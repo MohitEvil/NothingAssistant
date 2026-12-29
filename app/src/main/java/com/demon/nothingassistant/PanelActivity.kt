@@ -22,9 +22,7 @@ import com.demon.nothingassistant.core.AssistantController
 import com.demon.nothingassistant.core.AssistantState
 import com.demon.nothingassistant.data.Settings
 import com.demon.nothingassistant.data.ThemeMode
-import com.demon.nothingassistant.ui.DarkPalette
-import com.demon.nothingassistant.ui.LightPalette
-import com.demon.nothingassistant.ui.withAccent
+import com.demon.nothingassistant.ui.paletteFor
 import com.demon.nothingassistant.ui.PanelScreen
 import com.demon.nothingassistant.ui.rememberPerfMode
 
@@ -160,7 +158,7 @@ class PanelActivity : ComponentActivity() {
             ThemeMode.LIGHT -> false
             else -> isSystemInDarkTheme()
         }
-        val palette = (if (dark) DarkPalette else LightPalette).withAccent(settings.accent)
+        val palette = paletteFor(dark, settings.surface, settings.accent)
         val perf = rememberPerfMode(settings)
         var seenActive by remember { mutableStateOf(false) }
 
@@ -243,6 +241,10 @@ class PanelActivity : ComponentActivity() {
             },
             onSilence = controller::silenceVoice,
             onReplay = controller::repeatLast,
+            trail = controller.trail,
+            showMe = settings.showMe,
+            onShowMe = { settings.setShowMe(it) },
+            onInsert = { controller.insertAnswer(it) },
             onTyping = {
                 // Tapping the text box means typing: stop listening, and keep the window open.
                 chatMode = true

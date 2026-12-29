@@ -27,7 +27,11 @@ fun PanelScreen(
     onStop: () -> Unit = {},
     onSilence: () -> Unit = {},
     onReplay: () -> Unit = {},
-    onTyping: () -> Unit = {}
+    onTyping: () -> Unit = {},
+    trail: com.demon.nothingassistant.agent.TaskTrail? = null,
+    showMe: Boolean = false,
+    onShowMe: (Boolean) -> Unit = {},
+    onInsert: (String) -> Unit = {}
 ) {
     ChatPanel(
         ui = ui,
@@ -45,6 +49,10 @@ fun PanelScreen(
         onStop = onStop,
         onSilence = onSilence,
         onReplay = onReplay,
-        onTyping = onTyping
+        onTyping = onTyping,
+        trail = trail,
+        showMe = showMe,
+        onShowMe = onShowMe,
+        onInsert = onInsert
     )
 }
