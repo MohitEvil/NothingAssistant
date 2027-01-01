@@ -1,5 +1,9 @@
 package com.demon.nothingassistant.ui
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
@@ -38,8 +42,38 @@ fun GlyphVisualizer(
     amplitude: FloatState,
     animate: Boolean,
     palette: GlyphPalette,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    status: String = ""
 ) {
+    if (LocalUiStyle.current.buddy) {
+        val pen = remember { AndroidPen() }
+        val mood = when (state) {
+            AssistantState.IDLE -> Mood.IDLE
+            AssistantState.LISTENING -> Mood.LISTENING
+            AssistantState.RECOGNIZING, AssistantState.THINKING -> Mood.THINKING
+            AssistantState.SPEAKING -> Mood.SPEAKING
+            AssistantState.CONFIRMING -> Mood.ASKING
+            AssistantState.EXECUTING -> Mood.of(status)
+            AssistantState.SUCCESS -> Mood.DONE
+            AssistantState.FAILURE -> Mood.FAILED
+        }
+        val accent = palette.red.toArgb()
+        Canvas(modifier) {
+            val now = if (animate) clock.longValue else 2000L // a moment with the eyes open
+            val age = if (animate) (now - since).coerceAtLeast(0L) else 10_000L
+            val level = when {
+                !animate -> 0f
+                state == AssistantState.LISTENING -> amplitude.floatValue
+                state == AssistantState.SPEAKING -> 0.5f + 0.4f * sin((now % 100_000L) * 0.007f)
+                else -> 0f
+            }
+            drawIntoCanvas {
+                pen.canvas = it.nativeCanvas
+                Buddy.draw(pen, size.width / 2f, size.height / 2f, size.minDimension * 0.44f, mood, now, age, level, accent)
+            }
+        }
+        return
+    }
     if (LocalUiStyle.current.blob && state != AssistantState.CONFIRMING) {
         DotBlob(state, since, clock, amplitude, animate, palette, modifier)
         return
@@ -48,7 +82,7 @@ fun GlyphVisualizer(
         val s = size.minDimension
         val c = Offset(size.width / 2f, size.height / 2f)
         val r = s * 0.42f
-        val now = if (animate) clock.longValue else 0L
+        val now = if (animate) clock.longValue else 2000L // a moment with the eyes open
         val elapsed = if (animate) (now - since).coerceAtLeast(0L).toFloat() else 10_000f
         when (state) {
             AssistantState.IDLE -> drawIdle(c, s, r, now, animate, palette)

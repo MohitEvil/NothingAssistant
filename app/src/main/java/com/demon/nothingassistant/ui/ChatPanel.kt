@@ -598,7 +598,8 @@ fun ChatPanel(
                         Crossfade(targetState = mode, animationSpec = tween(180), label = "pill") { m ->
                             when (m) {
                                 1 -> Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    DotSpinner(p.fg.copy(alpha = 0.9f), dp = 20.dp)
+                                    if (LocalUiStyle.current.buddy) BuddyView(if (st == AssistantState.THINKING || st == AssistantState.RECOGNIZING) Mood.THINKING else Mood.of(ui.status), 44.dp, p.red)
+                                    else DotSpinner(p.fg.copy(alpha = 0.9f), dp = 20.dp)
                                     Spacer(Modifier.width(12.dp))
                                     val label = if (st == AssistantState.THINKING) "Thinking" else ui.status.trimEnd('…', '.', ' ').ifBlank { "Working" }
                                     AnimatedContent(
@@ -609,6 +610,7 @@ fun ChatPanel(
                                 }
                                 2 -> Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                                     val heard = st == AssistantState.RECOGNIZING && ui.transcript.isNotBlank()
+                                    if (LocalUiStyle.current.buddy) { BuddyView(Mood.LISTENING, 44.dp, p.red) { amp }; Spacer(Modifier.width(10.dp)) }
                                     WaveBars(amp, p.red)
                                     Spacer(Modifier.width(12.dp))
                                     Text(

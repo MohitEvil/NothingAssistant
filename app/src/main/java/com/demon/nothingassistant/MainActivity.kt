@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         autoStart = shouldAutoStart(intent)
 
-        setContent { androidx.compose.runtime.CompositionLocalProvider(com.demon.nothingassistant.ui.LocalUiStyle provides com.demon.nothingassistant.ui.UiStyle(settings.glassStyle, settings.blob, settings.typing)) { com.demon.nothingassistant.ui.NFontScope { Root() } } }
+        setContent { androidx.compose.runtime.CompositionLocalProvider(com.demon.nothingassistant.ui.LocalUiStyle provides com.demon.nothingassistant.ui.UiStyle(settings.glassStyle, settings.blob, settings.typing, settings.buddy)) { com.demon.nothingassistant.ui.NFontScope { Root() } } }
     }
 
     override fun onNewIntent(intent: Intent) {

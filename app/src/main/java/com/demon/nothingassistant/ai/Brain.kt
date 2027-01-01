@@ -74,6 +74,14 @@ class Brain(private val settings: Settings) {
         return last
     }
 
+    /** The free, keyless service, whatever the AI settings say. Only what is passed in is sent: no history, no memory. */
+    suspend fun askFree(userText: String, system: String): Result<String> {
+        val preset = com.demon.nothingassistant.data.AiPresets.byId("kilo")
+        val p = settings.providers.toList().firstOrNull { it.id == "kilo" && it.ready }
+            ?: com.demon.nothingassistant.data.Provider(preset.id, preset.name, preset.baseUrl, preset.model, "")
+        return askOne(p, emptyList(), userText, system, null, big = false, fast = true)
+    }
+
     suspend fun askOne(p: Provider, history: List<Turn>, userText: String, system: String? = null, image: String? = null, big: Boolean = false, fast: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
         try {
             Result.success(call(p, history, userText, system, image, big, fast))
@@ -210,6 +218,7 @@ class Brain(private val settings: Settings) {
     // What each model turned out to be like, learned from its own replies.
     private val textOnly: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
     private val thinkers: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val blank: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet<String>())
     private val limitedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val blind = Regex("text input only|(?:not|n't) support(?:ed)? (?:the )?image|image input|contains an image|\\bvision|multimodal|modalit", RegexOption.IGNORE_CASE)
     private val passing = setOf(404, 500, 502, 503, 529)
@@ -312,7 +321,12 @@ class Brain(private val settings: Settings) {
                 }
             }
             val reply = TextClean.forDisplay(sofar.toString())
-            if (reply.isBlank()) { thinkers.add(tag); throw BrainException("The AI sent an empty answer.") }
+            if (reply.isBlank()) {
+                thinkers.add(tag)
+                // Empty twice: live replies are costing seconds for nothing with this model.
+                if (!blank.add(tag)) noLive.add(tag)
+                throw BrainException("The AI sent an empty answer.")
+            }
             Result.success(reply)
         } catch (e: CancellationException) {
             throw e

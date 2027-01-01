@@ -712,6 +712,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
     private suspend fun route(text: String, grammar: Command): Command? {
         val known = grammar !is Command.Unknown && grammar !is Command.Question
         if (chatty.containsMatchIn(text.trim()) && !known) return null
+        // With the AI off, an order the grammar doesn't know can still be done from written steps.
+        if (grammar is Command.Unknown && !brain.configured() && settings.guideOnline && com.demon.nothingassistant.intent.GuidePhrases.task(text)) return Command.Task(text)
         pendingLearn = null
         replayPattern = null
         com.demon.nothingassistant.agent.Skills.noteUtterance(text)
@@ -952,7 +954,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
             }
             is ActionResult.Failure -> {
                 // A tap or a setting that didn't work out: hand the job to the AI agent, which looks at the screen and finds another way.
-                if (brain.configured() && cmd !is Command.Task && !result.message.startsWith("Which app") &&
+                if ((brain.configured() || (settings.guideOnline && com.demon.nothingassistant.intent.GuidePhrases.task(text))) &&
+                    cmd !is Command.Task && !result.message.startsWith("Which app") &&
                     (cmd is Command.Screen || cmd is Command.Toggle || cmd is Command.SetValue || cmd is Command.OpenSetting || cmd is Command.OpenSettings)
                 ) {
                     execute(Command.Task(text), text)

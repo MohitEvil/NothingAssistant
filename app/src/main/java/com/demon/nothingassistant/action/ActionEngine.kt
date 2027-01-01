@@ -1,5 +1,6 @@
 package com.demon.nothingassistant.action
 
+import com.demon.nothingassistant.debug.AppLog
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -305,9 +306,16 @@ class ActionEngine(context: Context) {
     private suspend fun appByVerb(c: Command.UiSwitch): ActionResult? {
         val on = c.on ?: return null
         if (!c.appVerb || c.label.isBlank()) return null
-        val a = apps.find(c.label, wantDisabled = on, exactOnly = true) ?: return null
-        val seen = NothingAccess.instance?.candidates().orEmpty()
-        val switchHere = seen.any { it.checkable } && seen.any { Targeting.score(c.label, it.label) >= 90 }
+        val a = apps.find(c.label, wantDisabled = on, exactOnly = true)
+        if (a == null) { AppLog.d("app", "no app called '${c.label}'"); return null }
+        // A switch on the same row as that name is what the user is looking at (a page of per-app switches).
+        // Anything else that happens to say the name, or a switch elsewhere on the screen, is not.
+        val svc = NothingAccess.instance
+        val seen = if (svc != null && svc.frontPackage() != apps.home()) svc.candidates() else emptyList()
+        val switchHere = seen.filter { Targeting.score(c.label, it.label) >= 96 }.any { n ->
+            seen.any { s -> s.checkable && kotlin.math.abs(s.hit.centerY() - n.rect.centerY()) <= n.rect.height() }
+        }
+        AppLog.d("app", "'${c.label}' is the app ${a.label} (enabled=${a.enabled}), switch on screen=$switchHere")
         if (switchHere) return null
         if (a.enabled != on) return appSwitch(Command.AppAction(if (on) AppOp.ENABLE else AppOp.DISABLE, c.label))
         return ActionResult.Success("${a.label} is already ${if (on) "enabled" else "disabled"}.")

@@ -62,10 +62,23 @@ to remove one. A shortcut goes through the same safety checks as anything else y
 - **By place:** "play the third video", "open the second result", "play first video on YouTube". Only real content is counted
   (not toolbars, chips, ads or bottom bars), and it scrolls on when there aren't enough on screen.
 - Text recognition (on-device OCR) is used when an app exposes no accessibility text.
-- A small blob stays on screen during a task: tap to stop, hold to pause and speak. A blue arc on its rim means it is looking
-  and deciding; at the end it shows a green tick, or a red "!" with a shake.
-- **Live steps.** A card beside the blob shows what you asked, the time so far, the last steps with how long each took and the
+- A small companion stays on screen during a task: tap to stop, hold to pause and speak. It acts out what is happening:
+  thinking, typing, scrolling, tapping, opening an app, and at the end a jump with confetti, or a droop if it didn't work.
+- **Live steps.** A card beside it shows what you asked, the time so far, the last steps with how long each took and the
   one happening now. It never takes touches, and can be shortened under Appearance.
+
+### Steps looked up online
+
+- For an order that changes something on the phone, short instructions are asked for your phone model and Android version:
+  from your own AI (when set up), a free keyless one and a web search, all at once. The first usable answer wins.
+- They are followed on screen directly: find the name, scroll if needed, press it. A level your phone doesn't have is skipped.
+- Only "open", "tap" and "turn on / off" are read from a guide. Steps that erase, reset, delete, uninstall or sign out are
+  refused unless you asked for that, payment steps always, and it stops at a PIN or password.
+- App on/off and Developer options are read back from the phone to confirm they really changed, and a guide that worked is
+  kept for next time. For other jobs it tells you the path it took so you can check.
+- With AI off this is how unfamiliar tasks get done. With AI on it goes first, and the AI takes over if it gets stuck.
+- Only the request and the phone model are sent, never the screen, chats or memory. The free service and the search engine
+  may keep what they receive. Switch: **Settings → Look up steps online**.
 
 ## 5. Long jobs
 
@@ -134,7 +147,7 @@ Switches are found whatever they really are (a switch in the row, a page with a 
 
 - Casual chat and everyday questions are answered offline (small talk, jokes, maths, about 6,000 hand-written answers).
 - Optional AI chat (Settings → AI settings): Kilo free gateway, Gemini, Groq, OpenRouter, OpenAI, Anthropic or any OpenAI-compatible
-  address. Nothing is sent unless it is switched on.
+  address. Your own provider is only used when switched on (step lookup, above, has its own switch).
 - Chat history is kept on the phone for follow-ups. **Memory files** shows, read-only, what the assistant chose to save.
 - Persona presets, replies that match the voice's gender, Hinglish support.
 
@@ -151,11 +164,13 @@ Without it everything falls back to the normal methods.
 
 ## 11. Look and feel
 
-Nothing theme (dark, red accent by default), NType 82 font, dot-matrix listening blob, a chat-style mini window with animated
-listening, working and success states, and an optional Liquid Glass look. Appearance has Nothing, Minimal Glass and Liquid Glass.
+Nothing theme (dark, red accent by default), NType 82 font, a chat-style mini window with animated listening, working and
+success states, and an optional Liquid Glass look. Appearance has Nothing, Minimal Glass and Liquid Glass.
 
+- **Companion:** a glossy little character with moods, used on the floating button, the task overlay and the app's windows.
+  Switch it off under Appearance to get the dot blob and rings instead.
 - **Dark surfaces:** Graphite (soft layers, the default) or True black.
-- **Accents:** Nothing red, amber, mint, blue, white, ember and violet. The blob and the floating bubble follow it.
+- **Accents:** Nothing red, amber, mint, blue, white, ember and violet. The companion follows it.
 - **One colour per state** everywhere: green for done, amber for waiting on you, pink-red for failed, blue for thinking.
 - **Yes / no questions** show a 30 second ring. No answer counts as "no".
 - **In the mini window:** things to try when it is empty, **Insert** to write an answer into the text box of the app underneath

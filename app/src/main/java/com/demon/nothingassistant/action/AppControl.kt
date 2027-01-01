@@ -37,16 +37,21 @@ class AppControl(private val app: Context) {
         val apps = all()
         val exact = apps.filter { key(it.label) == q }
         if (exact.isNotEmpty()) return exact.firstOrNull { it.enabled != wantDisabled } ?: exact.first()
+        // "Chrome browser" is Chrome.
+        val shorter = name.replace(Regex("\\s+(?:app|application|browser)$", RegexOption.IGNORE_CASE), "")
+        if (shorter != name && shorter.isNotBlank()) return find(shorter, wantDisabled, exactOnly)
         if (exactOnly) return null
         val word = apps.filter { a -> a.label.split(Regex("[^\\p{L}\\p{N}]+")).any { key(it) == q } }
         return word.firstOrNull { it.enabled != wantDisabled }?.takeIf { word.count { w -> w.enabled != wantDisabled } == 1 } ?: word.singleOrNull()
     }
 
+    fun home(): String? = runCatching {
+        app.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+    }.getOrNull()
+
     /** Apps the phone can't do without: the home screen, keyboard, settings and this assistant. */
     fun vital(pkg: String): Boolean {
-        val home = runCatching {
-            app.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        }.getOrNull()
+        val home = home()
         val keyboard = runCatching {
             android.provider.Settings.Secure.getString(app.contentResolver, android.provider.Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/')
         }.getOrNull()

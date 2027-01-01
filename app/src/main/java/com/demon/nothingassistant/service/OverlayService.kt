@@ -9,11 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -26,9 +26,10 @@ import com.demon.nothingassistant.MainActivity
 import com.demon.nothingassistant.PanelActivity
 import com.demon.nothingassistant.R
 import com.demon.nothingassistant.ui.AccentChoices
+import com.demon.nothingassistant.ui.AndroidPen
+import com.demon.nothingassistant.ui.Buddy
+import com.demon.nothingassistant.ui.Mood
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Draggable floating bubble. It is a static, non-animated view (zero idle cost); tapping it opens
@@ -93,7 +94,7 @@ class OverlayService : Service() {
     private fun addBubble() {
         val settings = (application as NothingApp).settings
         val manager = getSystemService(WindowManager::class.java)
-        val size = (56 * resources.displayMetrics.density).toInt()
+        val size = (66 * resources.displayMetrics.density).toInt()
         val metrics = resources.displayMetrics
 
         val params = WindowManager.LayoutParams(
@@ -177,38 +178,25 @@ class OverlayService : Service() {
         super.onDestroy()
     }
 
-    /** Black disc with a white dot ring and a red top dot, matching the glyph. */
+    /** The companion, idling until it is tapped. */
     private class BubbleView(context: Context) : View(context) {
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
-        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x66FFFFFF
-            style = Paint.Style.STROKE
-        }
-        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            val chosen = (context.applicationContext as NothingApp).settings.accent
-            color = (AccentChoices.firstOrNull { it.first == chosen } ?: AccentChoices.first()).second.toArgb()
-        }
+        private val pen = AndroidPen()
         private val press = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
+        private val accent = (context.applicationContext as NothingApp).settings.accent.let { chosen ->
+            (AccentChoices.firstOrNull { it.first == chosen } ?: AccentChoices.first()).second.toArgb()
+        }
 
         override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            val r = width / 2f
-            val d = resources.displayMetrics.density
-            rim.strokeWidth = 1.5f * d
-            canvas.drawCircle(cx, cy, r - rim.strokeWidth, fill)
-            canvas.drawCircle(cx, cy, r - rim.strokeWidth, rim)
-
-            val ring = r * 0.56f
-            val n = 12
-            for (i in 0 until n) {
-                val a = (2 * Math.PI * i / n - Math.PI / 2).toFloat()
-                val p = if (i == 0) red else dot
-                canvas.drawCircle(cx + cos(a) * ring, cy + sin(a) * ring, if (i == 0) 2.8f * d else 1.8f * d, p)
+            // The task window shows the same character, so this one steps back while it is up.
+            if (!TaskBlob.showing) {
+                val r = width / 2f - resources.displayMetrics.density
+                val t = SystemClock.uptimeMillis()
+                pen.canvas = canvas
+                Buddy.draw(pen, width / 2f, height / 2f, r, Mood.IDLE, t, t, 0f, accent)
+                if (isPressed) canvas.drawCircle(width / 2f, height / 2f, r * 0.72f, press)
             }
-            canvas.drawCircle(cx, cy, 3f * d, dot)
-            if (isPressed) canvas.drawCircle(cx, cy, r - rim.strokeWidth, press)
+            // Only redraws while the bubble is actually on a lit screen.
+            postInvalidateDelayed(70)
         }
     }
 }

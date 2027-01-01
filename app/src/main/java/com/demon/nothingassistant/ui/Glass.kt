@@ -43,7 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 
 /** How the app looks: plain Nothing, liquid glass, or minimal glass; blob and typing animations on or off. */
-data class UiStyle(val glass: Int = 1, val blob: Boolean = true, val typing: Boolean = true) {
+data class UiStyle(val glass: Int = 1, val blob: Boolean = true, val typing: Boolean = true, val buddy: Boolean = true) {
     val isGlass get() = glass > 0
     val minimal get() = glass == 2
 }

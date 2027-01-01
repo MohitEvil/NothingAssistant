@@ -103,6 +103,8 @@ fun AppearanceScreen(settings: Settings, palette: GlyphPalette, onClose: () -> U
         Card(palette) {
             ToggleRow("Step list while working", "The floating card shows the last few steps and their times", settings.stepList, palette) { settings.setStepList(it) }
             Divider(palette)
+            ToggleRow("Companion", "A little character that listens, types, scrolls and reacts. Off shows the blob or ring", settings.buddy, palette) { settings.setBuddy(it) }
+            Divider(palette)
             ToggleRow("Dot blob", "A living dot-matrix blob while it listens, thinks and works. Off draws the ring", settings.blob, palette) { settings.setBlob(it) }
             Divider(palette)
             ToggleRow("Typing text", "Words appear one by one as the assistant speaks", settings.typing, palette) { settings.setTyping(it) }

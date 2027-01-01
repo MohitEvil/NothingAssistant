@@ -13,6 +13,18 @@ object GuidePhrases {
     private val kaise2 = Regex("^.{2,}\\b(?:kaise (?:kare|karte) (?:sikhao|batao|dikhao)|karna (?:sikhao|dikhao))$", I)
     private val onPhone = Regex("\\b(settings?|phone|apps?|wi-?fi|bluetooth|hotspot|wallpaper|ringtone|notifications?|screen|battery saver|sim|mobile data|lock|password|fingerprint|alarm|dark mode|brightness|storage|update|permission|language|keyboard|whatsapp|instagram|youtube|telegram|gmail|chrome|maps|camera|glyph|widget|backup|account|vpn|nfc|tethering|airplane|do not disturb|contact|sms|status|reel|story|snapchat|facebook|screenshot)\\b", I)
 
+    private const val CHANGES = "(?:turn|switch|enable|disable|change|set|add|remove|connect|disconnect|pair|forget|block|unblock|hide|mute|unmute|clear|reset|lock|unlock|allow|deny|activate|deactivate|show|stop)"
+    private val order = Regex("^(?:(?:please|hey|now|can you|could you)\\s+)*$CHANGES\\b.{2,}$", I)
+    private val broken = Regex("\\bis (?:turned off|switched off|disabled|off)\\b.*\\b(?:enable|turn (?:it )?on)\\b", I)
+
+    private val phoneThings = Regex("\\b(developer|debugging|refresh rate|font|display|sound|vibration|gesture|theme|navigation|location|network|sync|privacy|security|accessibility|default|timeout|sleep|data|volume|rotation|animation)\\b", I)
+
+    /** An order to change something on the phone: the kind of job that written steps can finish. */
+    fun task(raw: String): Boolean {
+        val t = raw.trim().trimEnd('.', '!', '?')
+        return (order.matches(t) || broken.containsMatchIn(t)) && (onPhone.containsMatchIn(t) || phoneThings.containsMatchIn(t))
+    }
+
     fun parse(raw: String): Ask? {
         val t = raw.trim().trimEnd('.', '!', '?')
         shown.find(t)?.let { return Ask(it.groupValues[1].trim(), true) }

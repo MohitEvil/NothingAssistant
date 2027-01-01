@@ -264,6 +264,23 @@ object WebInfo {
         return out
     }
 
+    /** Texts from the web that may hold the steps for [query]: result snippets that show a path, then numbered lists on the pages. */
+    suspend fun instructions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val results = runCatching { ddgResults(query) }.getOrDefault(emptyList()).ifEmpty { runCatching { bingResults(query) }.getOrDefault(emptyList()) }
+        val out = ArrayList<String>()
+        val path = Regex("(?:Open |Go to |Head to )?Settings\\s*(?:→|>|›|»|->)[^.!?\\n]{3,120}")
+        for (r in results.take(5)) path.find(r.snippet)?.let { out.add(it.value) }
+        for (r in results.take(2)) {
+            val html = runCatching { get(r.url, 3500) }.getOrNull() ?: continue
+            for (list in Regex("(?is)<ol[^>]*>(.*?)</ol>").findAll(html).take(6)) {
+                val items = Regex("(?is)<li[^>]*>(.*?)</li>").findAll(list.groupValues[1])
+                    .map { unescape(it.groupValues[1].replace(Regex("<[^>]+>"), " ")).replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }.toList()
+                if (items.size in 2..12 && items.any { it.contains("settings", true) }) out.add(items.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n"))
+            }
+        }
+        out
+    }
+
     /** The readable paragraphs of a page: no menus, scripts, forms or footers. */
     private fun pageParagraphs(url: String): List<String> {
         val html = get(url, 4500)

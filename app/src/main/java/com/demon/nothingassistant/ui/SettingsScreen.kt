@@ -109,6 +109,8 @@ fun SettingsScreen(
                 }
             }
             Divider(palette)
+            ToggleRow("Look up steps online", "Phone tasks: asks a free AI and the web for the taps on your model, then does them. Sends only your request and the phone model.", settings.guideOnline, palette) { settings.setGuideOnline(it) }
+            Divider(palette)
             ToggleRow("Use haptics", "Short taps for key moments only", settings.haptics, palette) { settings.setHaptics(it) }
             Divider(palette)
             ToggleRow("Floating bubble", "Draws over other apps. Tap to talk.", settings.bubble, palette, onBubbleToggle)

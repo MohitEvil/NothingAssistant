@@ -190,6 +190,10 @@ class Settings(context: Context) {
     var surface by mutableIntStateOf(sp.getInt("surface", 0))
     /** Show the last few steps on the floating card while a task runs. */
     var stepList by mutableStateOf(sp.getBoolean("step_list", true))
+    /** The character with a face, in place of the blob or ring. */
+    var buddy by mutableStateOf(sp.getBoolean("buddy", true))
+    /** Look up the steps for a phone task online and follow them. */
+    var guideOnline by mutableStateOf(sp.getBoolean("guide_online", true))
     /** Keep a record of the last tasks for the Activity page. */
     var keepActivity by mutableStateOf(sp.getBoolean("keep_activity", true))
     /** Point at buttons instead of pressing them. Deliberately not saved: it starts off every time. */
@@ -435,6 +439,10 @@ class Settings(context: Context) {
     fun setSurface(v: Int) { surface = v; sp.edit().putInt("surface", v).apply() }
     @JvmName("applyStepList")
     fun setStepList(v: Boolean) { stepList = v; sp.edit().putBoolean("step_list", v).apply() }
+    @JvmName("changeBuddy")
+    fun setBuddy(v: Boolean) { buddy = v; sp.edit().putBoolean("buddy", v).apply() }
+    @JvmName("changeGuideOnline")
+    fun setGuideOnline(v: Boolean) { guideOnline = v; sp.edit().putBoolean("guide_online", v).apply() }
     @JvmName("applyKeepActivity")
     fun setKeepActivity(v: Boolean) { keepActivity = v; sp.edit().putBoolean("keep_activity", v).apply() }
     @JvmName("applyShowMe")

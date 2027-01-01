@@ -29,6 +29,10 @@ class ScreenAgent(
     /** Says a line aloud while working. */
     var speak: (String) -> Unit = {}
 
+    private val guide by lazy {
+        Guided(ctx, brain, { name -> exec(Command.OpenApp(name)) is ActionResult.Success }, { m -> progress(m) })
+    }
+
     val ai by lazy { AiAgent(ctx, exec, brain).also { a -> a.progress = { m -> progress(m) }; a.vision = { vision() } } }
 
     companion object {
@@ -53,7 +57,20 @@ class ScreenAgent(
         if (goal.startsWith(GUIDE)) return Guide(ctx, brain, { speak(it) }, { progress(it) }).run(goal.removePrefix(GUIDE))
         // With an AI set up, it does the whole job itself: it can see the screen and pick the best route.
         // So does carrying on a job it already has in hand.
-        if (brain()?.configured() == true || goal.startsWith("[resume")) return ai.run(goal)
+        if (goal.startsWith("[resume")) return ai.run(goal)
+        val aiOn = brain()?.configured() == true
+        // Written steps first: following them takes seconds, working the job out move by move takes minutes.
+        var hint: String? = null
+        var note: String? = null
+        if (guide.applies(goal) && com.demon.nothingassistant.action.SettingsMap.navGoal(goal) == null) {
+            val o = guide.run(goal)
+            o.result?.let { return it }
+            hint = o.path
+            note = o.note
+        }
+        if (aiOn) return ai.run(goal, hint)
+        note?.let { return ActionResult.Failure(it) }
+        if (com.demon.nothingassistant.action.SettingsMap.navGoal(goal) != null) return ai.run(goal)
         val g = goal.trim().trimEnd('.', '!')
         // Ordering food
         Regex("^(?:order|get|buy|i want|i'd like|i would like)\\s+(.+?)(?:\\s+(?:from|on|using|via|in|with)\\s+(.+?))?$", RegexOption.IGNORE_CASE).find(g)?.let { m ->

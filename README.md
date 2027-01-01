@@ -11,6 +11,8 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
 - **Fast.** Short commands run from an offline grammar in a fraction of a second. Screen control waits for the screen to react
   (accessibility events) instead of sleeping a fixed time, and speech starts after the first short chunk while the rest is prepared in parallel.
 - **Acts while it thinks.** On long jobs each move runs the moment the AI has written it, without waiting for the rest of the reply.
+- **Looks up the steps.** For a phone job like "set the refresh rate to 120 Hz", it gets a short tap-by-tap guide for your exact
+  phone and Android version and follows it in seconds, with or without an AI set up.
 - **Show me how.** It can teach instead of doing: a red ring marks the button to press and you do the tapping.
 - **See what it is doing.** A small card shows each step and how long it took; the Activity page keeps the recent tasks.
 - **Long jobs.** "Compare the price of this on two apps and add the cheaper one to the cart": it makes a plan, keeps notes,
@@ -21,9 +23,11 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
   AI is only used when the request needs it, and only if you switch it on.
 - **Many languages.** Several speech recognisers (Google online and offline, Whisper, Vosk) and Edge neural voices that switch
   to the language being spoken.
-- **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Nothing is sent to an AI unless you set one up, and card numbers,
+- **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Your own AI is only used if you set one up, and card numbers,
   one-time codes and keys are blanked from screen text first. Banking and password apps are never sent as pictures.
-- **Nothing look.** NType 82 font, dot-matrix blob, animated chat-style mini window, graphite or true-black dark theme,
+  Step lookup sends just the request and the phone model to a free AI and a web search; you can switch it off in Settings.
+- **A lively companion.** A little character in your accent colour that listens, thinks, types, scrolls, taps, celebrates and sulks.
+- **Nothing look.** NType 82 font, animated chat-style mini window, graphite or true-black dark theme,
   seven accents, optional Liquid Glass.
 
 ## What it can do
@@ -80,7 +84,7 @@ Put your NType fonts in `app/src/main/assets/fonts/`. The offline answers live i
 | Accessibility | Tapping, typing, scrolling and reading other apps, the guide ring, the volume-key stop |
 | Notification access | Reading and replying to notifications |
 | Calendar, Contacts, SMS, Location | Events, calling by name, texts, navigation |
-| Display over other apps | The mini window and the task blob |
+| Display over other apps | The mini window, the floating button and the task companion |
 | Shizuku or root | Instant switches, force stop, automatic permission grants |
 
 ## Project layout
@@ -95,7 +99,7 @@ app/src/main/java/com/demon/nothingassistant/
   ai/        providers, Needle, memory, offline answers, chat history
   audio/     recognisers, voices, Edge TTS, language detection
   auto/      scheduled tasks, checklists
-  service/   floating window, task blob, foreground services
+  service/   floating window, task companion, foreground services
   priv/      Shizuku and root helpers
   ui/        Compose screens, mini window, icons, theme
 scripts/     optional library and model downloads

@@ -22,8 +22,15 @@ object AppControlPhrases {
             "(\\s+(?:in|from|via|through|inside|using)\\s+(?:the\\s+)?(?:phone\\s+|system\\s+|android\\s+)?(?:settings?|apps?(?: list)?)(?:\\s+app)?)?$", I
     )
 
+    /** "Chrome is disabled, we have to enable it". */
+    private val isOff = Regex("^(?:the\\s+|my\\s+)?(.+?)(?:\\s+app)?\\s+(?:is|has been|got)\\s+(?:disabled|frozen)\\b.*\\b(?:enable|unfreeze|turn (?:it )?on)\\b.*$", I)
+
     fun parse(s: String): Command? {
         val t = s.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ")
+        isOff.find(t)?.let { m ->
+            val name = m.groupValues[1].trim()
+            if (name.split(' ').size <= 3 && !features.containsMatchIn(name) && name.lowercase() !in setOf("it", "this", "that")) return Command.AppAction(AppOp.ENABLE, name)
+        }
         val m = shape.find(t) ?: return null
         val verb = m.groupValues[1].lowercase()
         val name = m.groupValues[2].trim()

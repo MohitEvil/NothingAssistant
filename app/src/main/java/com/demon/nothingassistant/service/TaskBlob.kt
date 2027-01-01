@@ -2,10 +2,7 @@ package com.demon.nothingassistant.service
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -19,15 +16,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 import androidx.compose.ui.graphics.toArgb
 import com.demon.nothingassistant.NothingApp
 import com.demon.nothingassistant.agent.TaskTrail
 import com.demon.nothingassistant.ui.AccentChoices
+import com.demon.nothingassistant.ui.AndroidPen
+import com.demon.nothingassistant.ui.Buddy
+import com.demon.nothingassistant.ui.Mood
 
 /**
- * A small dot-matrix blob that stays on screen while the assistant works through other apps.
+ * The companion, which stays on screen while the assistant works through other apps.
  * Tap it: stop the task. Press and hold it: choose DROP (stop) or CHANGE (stop and say something else). Drag it anywhere.
  * It lives in an accessibility overlay window of our own app, so the screen reader tools never see it, and it hides itself
  * for the instant a screenshot is taken and steps aside when a tap is about to land under it.
@@ -59,14 +57,14 @@ object TaskBlob {
             appCtx = ctx.applicationContext
             // A result still on show from the last task makes way for the new one.
             if (finishing) remove()
-            view?.let { it.thinking = trail.thinking; it.invalidate(); cap?.refresh(); cap?.post { place() }; return@post }
+            view?.let { it.thinking = trail.thinking; it.trail = trail; it.invalidate(); cap?.refresh(); cap?.post { place() }; return@post }
             val svc = NothingAccess.instance
             val base: Context = svc ?: ctx.applicationContext
             val type = if (svc != null) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
             else if (android.provider.Settings.canDrawOverlays(ctx)) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else return@post
             val d = base.resources.displayMetrics.density
             val m = base.resources.displayMetrics
-            val w = (64 * d).toInt()
+            val w = (76 * d).toInt()
             val p = WindowManager.LayoutParams(
                 w, w, type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -79,6 +77,7 @@ object TaskBlob {
             val accent = (AccentChoices.firstOrNull { it.first == settings.accent } ?: AccentChoices.first()).second.toArgb()
             val v = BlobView(base, d, accent)
             v.thinking = trail.thinking
+            v.trail = trail
             runCatching {
                 val manager = base.getSystemService(WindowManager::class.java)
                 manager.addView(v, p)
@@ -97,7 +96,7 @@ object TaskBlob {
             cap?.let { c -> runCatching { wm?.removeView(c) } }
             cap = null; capLp = null
             v.result(ok)
-            main.postDelayed(leave, 1200)
+            main.postDelayed(leave, 1500)
         }
     }
 
@@ -173,6 +172,10 @@ object TaskBlob {
 
     private class BlobView(ctx: Context, val d: Float, private val accent: Int) : View(ctx) {
         var thinking = false
+        var trail: TaskTrail? = null
+        private val pen = AndroidPen()
+        private var shown: Mood? = null
+        private var since = 0L
         /** null while running; then true for done, false for failed. */
         private var ok: Boolean? = null
         private var resultAt = 0L
@@ -181,12 +184,6 @@ object TaskBlob {
         private var sx = 0f; private var sy = 0f; private var startX = 0; private var startY = 0
         private var moved = false
         private var long = false
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
-        private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 1.5f * d }
-        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
-        private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-        private val arc = RectF()
         private val holdCheck = Runnable {
             if (!moved) { long = true; performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onHold() }
         }
@@ -212,49 +209,11 @@ object TaskBlob {
 
         override fun onDraw(c: Canvas) {
             val t = SystemClock.uptimeMillis()
-            val cx = width / 2f; val cy = height / 2f; val r = width / 2f - 2 * d
-            val pulse = 0.5f + 0.5f * sin(t / 420.0).toFloat()
-            ok?.let { drawResult(c, it, cx, cy, r, t - resultAt); return }
-            c.drawCircle(cx, cy, r, fill)
-            rim.alpha = (120 + 100 * pulse).toInt()
-            c.drawCircle(cx, cy, r, rim)
-            val n = 14
-            val ring = r * 0.62f
-            val spin = (t / 1600.0 * 2 * Math.PI).toFloat()
-            for (i in 0 until n) {
-                val a = spin + (2 * Math.PI * i / n).toFloat()
-                val wave = 0.5f + 0.5f * sin(a * 1f + t / 300.0).toFloat()
-                dot.alpha = (90 + 165 * wave).toInt()
-                c.drawCircle(cx + cos(a) * ring, cy + sin(a) * ring, (1.3f + 1.2f * wave) * d, if (i == 0) red else dot)
-            }
-            dot.alpha = 255
-            c.drawCircle(cx, cy, (2.4f + 1.2f * pulse) * d, dot)
-            // A blue arc sweeping the rim: looking and deciding, nothing is being touched.
-            if (thinking) {
-                mark.color = 0xFF7EAFFF.toInt(); mark.strokeWidth = 2.4f * d
-                arc.set(cx - r, cy - r, cx + r, cy + r)
-                c.drawArc(arc, (t % 1100L) / 1100f * 360f, 80f, false, mark)
-            }
-        }
-
-        private fun drawResult(c: Canvas, success: Boolean, cx: Float, cy: Float, r: Float, age: Long) {
-            val k = (age / 320f).coerceIn(0f, 1f)
-            val tint = if (success) 0xFF38C98B.toInt() else 0xFFFF5577.toInt()
-            // One short shake for a failure.
-            val x = cx + if (!success && age < 400L) sin(age / 25.0).toFloat() * 4f * d * (1f - age / 400f) else 0f
-            c.drawCircle(x, cy, r, fill)
-            mark.color = tint; mark.strokeWidth = 2.2f * d
-            c.drawCircle(x, cy, r, mark)
-            mark.strokeWidth = 3.4f * d
-            if (success) {
-                val a = (k / 0.4f).coerceAtMost(1f)
-                val b = ((k - 0.4f) / 0.6f).coerceIn(0f, 1f)
-                c.drawLine(x - 11 * d, cy + 1 * d, x - 11 * d + 7 * d * a, cy + 1 * d + 7 * d * a, mark)
-                if (b > 0f) c.drawLine(x - 4 * d, cy + 8 * d, x - 4 * d + 15 * d * b, cy + 8 * d - 16 * d * b, mark)
-            } else {
-                c.drawLine(x, cy - 10 * d, x, cy + 2 * d, mark)
-                c.drawPoint(x, cy + 10 * d, mark)
-            }
+            val status = trail?.steps?.lastOrNull()?.text.orEmpty()
+            val mood = ok?.let { if (it) Mood.DONE else Mood.FAILED } ?: if (thinking) Mood.THINKING else Mood.of(status)
+            if (mood != shown) { shown = mood; since = t }
+            pen.canvas = c
+            Buddy.draw(pen, width / 2f, height / 2f, width / 2f - 2 * d, mood, t, if (ok != null) t - resultAt else t - since, 0f, accent)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {

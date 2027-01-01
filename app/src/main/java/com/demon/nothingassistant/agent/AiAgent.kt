@@ -52,6 +52,8 @@ class AiAgent(
         var noImage = false
         var lastFailed = false
         var waited = false
+        /** When the goal can be read off the phone, that decides when the job is over. */
+        var check: GoalCheck.Check? = null
         /** "Done" was already turned down once because nothing had changed. */
         var doubted = false
         var sends = 0
@@ -84,7 +86,7 @@ class AiAgent(
 
     // ------------------------------------------------------------------ entry
 
-    suspend fun run(goalRaw: String): ActionResult {
+    suspend fun run(goalRaw: String, hint: String? = null): ActionResult {
         Routes.init(ctx)
         val goal = goalRaw.trim()
         Regex("^\\[resume\\](?:\\s*(answer|also|ok):\\s*(.*))?$", RegexOption.DOT_MATCHES_ALL).find(goal)?.let { m ->
@@ -104,6 +106,8 @@ class AiAgent(
         SettingsMap.navGoal(goal)?.let { m -> followRoute(m)?.let { return it } }
         val j = Job(goal)
         job = j
+        j.check = GoalCheck.of(ctx, goal)
+        hint?.let { j.memory.note("Written instructions for this phone say: $it. Follow them where they match what is on screen.") }
         return drive(j)
     }
 
@@ -156,6 +160,7 @@ class AiAgent(
             val svc = NothingAccess.instance
             progress(label(j, if (turns == 1) "Reading the screen…" else "Thinking about the next step…"))
             val view = look(j, svc)
+            j.check?.let { if (turns > 1 && it.reached()) { j.finished = true; return ActionResult.Success(it.done) } }
             // Turn after turn on an unchanged screen is not progress: say so instead of using up the free allowance.
             still = if (view.fp == lastScreen && !j.waited) still + 1 else 0
             lastScreen = view.fp
@@ -241,7 +246,10 @@ class AiAgent(
         val svc = NothingAccess.instance
         val now = if (i == 0) seen else look(j, svc)
         o.optString("app_note").takeIf { it.length in 6..160 && it != "null" }?.let { j.tips.add(now.pkg to it) }
-        val action = o.optString("action")
+        val fixed = MoveFix.read(o.optString("action")) { o.has(it) }
+        for ((k, v) in fixed.args) if (!o.has(k)) o.put(k, if (k == "id") v.toIntOrNull() ?: v else v)
+        o.put("action", fixed.action)
+        val action = fixed.action
         // Waiting on a download or reading a long list leaves the screen as it is, and that is fine.
         if (action == "wait" || action == "wait_for" || action == "collect") j.waited = true
         val out = move(j, o, action, now, svc, fromReply = i == 0)
@@ -395,6 +403,7 @@ class AiAgent(
 
         val name = item?.label?.ifBlank { null } ?: words.ifBlank { null }
         val what = describe(action, o, name)
+        if (action != "type") AppLog.d("aiagent", "move: ${what.take(60)}")
 
         if ((action == "tap" || action == "long_press") && item != null) {
             val dialog = if (svc?.dialogOpen() == true) view.items.joinToString(" ") { it.label }.take(600) else ""
@@ -816,7 +825,8 @@ class AiAgent(
             "collect {max_scrolls} - scroll a whole list and get all its text at once (to compare prices, find an item, summarise)\n" +
             "open_app {name} · open_uri {uri, package?} · open_settings {page} · settings_search {query} · intent {intent_action, uri?, package?}\n" +
             "system {name: back|home|recents|notifications|quick_settings|power_menu|lock|screenshot}\n" +
-            "shell {command} (system access; risky ones are confirmed) · wait {seconds} · wait_for {text, seconds} (downloads, processing)\n" +
+            (if (com.demon.nothingassistant.priv.Priv.available()) "shell {command} (system access; risky ones are confirmed) · " else "There is no shell on this phone. ") +
+            "wait {seconds} · wait_for {text, seconds} (downloads, processing)\n" +
             "ask {question, options?} - only when you truly cannot choose (which contact, which size, what to say)\n" +
             "handover {reason} - passwords, OTPs, captchas, fingerprint: the user does that part and says continue\n" +
             "answer {text} - the goal was a question: give the answer · done {summary} - one short spoken sentence · fail {reason}\n" +

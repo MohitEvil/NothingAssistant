@@ -128,6 +128,7 @@ fun AssistantScreen(
                 amplitude = amplitude,
                 animate = animate,
                 palette = palette,
+                status = ui.status,
                 modifier = Modifier
                     .size(glyphSize)
                     .semantics {
