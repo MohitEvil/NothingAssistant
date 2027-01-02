@@ -28,3 +28,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Readable names in the in-app log.
+-keepnames class com.demon.nothingassistant.intent.Command$*
+-keepnames class com.demon.nothingassistant.action.ActionResult$*

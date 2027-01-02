@@ -27,7 +27,7 @@ Saying "no" makes it look deeper instead of giving up. Questions and commands ar
 | play / pause / next / previous, play X on a music app | Media keys and in-app search |
 | enable / disable an app ("enable Chrome in settings") | Finds disabled apps too; checked afterwards. Disabling asks first |
 | battery, time, date, storage, RAM, network status | Read-outs |
-| weather (here or any city) | Open-Meteo, no key |
+| weather (here or any city) | Open-Meteo, with wttr.in as a backup; no key. Or read from your phone's weather app |
 | news briefing, latest news about X | About ten headlines |
 | navigate to X, near me, how far, how long | Maps / Waze, spoken results |
 | take a picture, selfie | Opens the camera and presses the shutter |
@@ -37,6 +37,17 @@ Saying "no" makes it look deeper instead of giving up. Questions and commands ar
 **Your own shortcuts.** "When I say good night, turn off Wi-Fi and set an alarm for 7", or "create a routine called work: turn on
 do not disturb". Say the name (or "run good night") to use it, "show my shortcuts" to hear them, "delete the shortcut good night"
 to remove one. A shortcut goes through the same safety checks as anything else you say.
+
+### Weather, and how you like things looked up
+
+- **Where you are.** With Location allowed it uses the phone's position (it asks the first time). Without it, the town is guessed
+  from your internet connection, and the answer says so. With no network, a reading from the last six hours is given with its time.
+- **Your rule sticks.** "Whenever I ask for weather, use the Weather app", or in Hinglish "jab bhi main mausam puchu to weather app
+  kholo". The app is opened, its screen is read and the answer is spoken (needs Accessibility). If the numbers can't be picked
+  out and your AI is set up, the words on that screen are given to it to read. "Use the weather service" switches back.
+  A place you name ("weather in Pune") and tomorrow's forecast come from the weather service.
+- **Corrections.** "Check it on the weather app", "google it" or "that's not accurate" looks the last question up again another way.
+- **No guessing.** For scores, prices, headlines and "latest" questions, the AI answers only from pages fetched at that moment.
 
 ## 3. Scheduling, reminders and checklists
 

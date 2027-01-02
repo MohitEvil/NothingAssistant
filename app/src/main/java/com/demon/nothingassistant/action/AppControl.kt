@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import com.demon.nothingassistant.debug.AppLog
 import com.demon.nothingassistant.priv.Priv
 
 /**
@@ -14,12 +15,24 @@ class AppControl(private val app: Context) {
 
     private fun key(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
-    private fun all(): List<Installed> = runCatching {
+    private fun all(): List<Installed> {
         val pm = app.packageManager
-        pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS).map { i: ApplicationInfo ->
-            Installed(i.packageName, pm.getApplicationLabel(i).toString(), i.enabled)
+        val apps = runCatching { pm.getInstalledApplications(PackageManager.MATCH_DISABLED_COMPONENTS) }.getOrElse {
+            AppLog.d("app", "couldn't list apps: ${it.javaClass.simpleName}")
+            emptyList<ApplicationInfo>()
         }
-    }.getOrDefault(emptyList())
+        // One app whose name can't be read must not lose all the others.
+        return apps.mapNotNull { i -> runCatching { Installed(i.packageName, pm.getApplicationLabel(i).toString(), i.enabled) }.getOrNull() }
+    }
+
+    /** Apps people name often, by package: found even when the list of apps leaves them out. */
+    private val known = mapOf(
+        "chrome" to "com.android.chrome", "googlechrome" to "com.android.chrome", "youtube" to "com.google.android.youtube",
+        "youtubemusic" to "com.google.android.apps.youtube.music", "maps" to "com.google.android.apps.maps", "googlemaps" to "com.google.android.apps.maps",
+        "gmail" to "com.google.android.gm", "playstore" to "com.android.vending", "whatsapp" to "com.whatsapp", "telegram" to "org.telegram.messenger",
+        "instagram" to "com.instagram.android", "facebook" to "com.facebook.katana", "google" to "com.google.android.googlequicksearchbox",
+        "photos" to "com.google.android.apps.photos", "drive" to "com.google.android.apps.docs", "firefox" to "org.mozilla.firefox"
+    )
 
     fun byPackage(pkg: String): Installed? = runCatching {
         val pm = app.packageManager
@@ -36,6 +49,7 @@ class AppControl(private val app: Context) {
         if (q.length < 2) return null
         val apps = all()
         val exact = apps.filter { key(it.label) == q }
+        if (exact.isEmpty()) known[q]?.let { pkg -> byPackage(pkg)?.let { return it } }
         if (exact.isNotEmpty()) return exact.firstOrNull { it.enabled != wantDisabled } ?: exact.first()
         // "Chrome browser" is Chrome.
         val shorter = name.replace(Regex("\\s+(?:app|application|browser)$", RegexOption.IGNORE_CASE), "")

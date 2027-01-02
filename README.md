@@ -26,6 +26,8 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
 - **Private.** Chat history and memory stay on the phone. Memory is read-only in the app. Your own AI is only used if you set one up, and card numbers,
   one-time codes and keys are blanked from screen text first. Banking and password apps are never sent as pictures.
   Step lookup sends just the request and the phone model to a free AI and a web search; you can switch it off in Settings.
+- **Live facts are looked up.** Weather, scores, prices and headlines come from what is fetched at that moment. If nothing can
+  be fetched, it says so.
 - **A lively companion.** A little character in your accent colour that listens, thinks, types, scrolls, taps, celebrates and sulks.
 - **Nothing look.** NType 82 font, animated chat-style mini window, graphite or true-black dark theme,
   seven accents, optional Liquid Glass.
@@ -42,6 +44,7 @@ Built for the CMF Phone 1 (Nothing OS 4, Android 16). Works on any Android 10+ p
 | Multi-step jobs | "find the cheapest 1 TB SSD on Amazon and tell me", then "also check Flipkart" |
 | Learning | "show me how to turn on hotspot", "wallpaper kaise badle" |
 | Your own shortcuts | "when I say good night, turn off Wi-Fi" |
+| Your way of looking things up | "whenever I ask for weather, use the Weather app", "that's not accurate" |
 | Media | "play lo-fi on Spotify", "next song", "take a selfie" |
 | Info | weather, news briefing, maps and distances, storage and battery |
 | Automation | "open YouTube every day at 10", "keep the screen awake for 6 hours" |
@@ -83,7 +86,7 @@ Put your NType fonts in `app/src/main/assets/fonts/`. The offline answers live i
 |---|---|
 | Accessibility | Tapping, typing, scrolling and reading other apps, the guide ring, the volume-key stop |
 | Notification access | Reading and replying to notifications |
-| Calendar, Contacts, SMS, Location | Events, calling by name, texts, navigation |
+| Calendar, Contacts, SMS, Location | Events, calling by name, texts, navigation and local weather |
 | Display over other apps | The mini window, the floating button and the task companion |
 | Shizuku or root | Instant switches, force stop, automatic permission grants |
 

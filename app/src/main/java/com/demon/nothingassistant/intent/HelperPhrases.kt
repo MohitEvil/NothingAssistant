@@ -150,7 +150,7 @@ object HelperPhrases {
         if (!has(t, "\\b(weather|temperature|forecast|how (hot|cold|warm)|will it rain|going to rain|is it (raining|hot|cold|sunny|cloudy|humid)|umbrella|rain today|rain tomorrow)\\b")) return null
         if (has(t, "^(open|launch|start|install|uninstall|show the|go to) .*app\\b|^open weather\\b")) return null
         val place = Regex("\\b(?:in|at|for|of)\\s+([a-z][a-z .]*?)(?:\\s+(?:right now|now|today|tomorrow|currently|tonight|this evening|this morning))?$").find(t)?.groupValues?.get(1)?.trim()
-            ?.takeIf { it !in setOf("my area", "here", "my city", "my location", "the morning", "the evening", "the afternoon") && !has(it, "^(the )?(next|coming|this|few)\\b") }
+            ?.takeIf { it !in setOf("my area", "here", "my city", "my location", "the morning", "the evening", "the afternoon") && !has(it, "^(the )?(next|coming|this|few)\\b") && !has(it, "\\b(app|web|internet|google|phone)\\b") }
         return Command.Weather(place, has(t, "\\btomorrow\\b"))
     }
 }

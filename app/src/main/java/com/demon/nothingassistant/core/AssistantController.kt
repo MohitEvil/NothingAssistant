@@ -23,6 +23,7 @@ import com.demon.nothingassistant.debug.AppLog
 import com.demon.nothingassistant.feedback.HapticController
 import com.demon.nothingassistant.intent.Affirmation
 import com.demon.nothingassistant.intent.Command
+import com.demon.nothingassistant.intent.Habits
 import com.demon.nothingassistant.intent.IntentEngine
 import com.demon.nothingassistant.intent.Wrapup
 import kotlinx.coroutines.CoroutineScope
@@ -784,7 +785,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
             transition(AssistantState.THINKING, "Understanding your request…", said)
             // Words dictated into a reply are the reply, not a shortcut.
             val dictating = com.demon.nothingassistant.intent.NotifyState.active()
-            if (!dictating && manageShortcuts(said)) return@launch
+            // "When I say weather, use the weather app" is a rule about looking things up, not a shortcut to save.
+            if (!dictating && Habits.teach(Habits.plain(said), null) == null && manageShortcuts(said)) return@launch
             // A saved shortcut stands for the whole command behind it.
             val text = (if (dictating) null else com.demon.nothingassistant.intent.Shortcuts.match(said, com.demon.nothingassistant.auto.ShortcutStore.all(context))) ?: said
             if (Regex("^(?:forget|clear|reset|delete) (?:what you(?:'ve| have) learned|(?:your |the |all )?(?:learned )?skills)$", RegexOption.IGNORE_CASE).matches(text.trim())) {
@@ -811,6 +813,8 @@ class AssistantController(private val context: Context, val settings: Settings) 
             }
             // "Open the second result", "read the first one", "copy that", "share that": about the answer just shown.
             if (resultCommand(text)) return@launch
+            // "For weather, use the Weather app", "check it there", "that's wrong": how things are to be looked up.
+            if (!dictating && habitReply(text)) return@launch
             // "Do it again", "and Bluetooth too": built from what just worked.
             com.demon.nothingassistant.intent.FollowUp.resolve(text)?.let { if (settings.showMe && !onlyTells(it)) guideInstead(text) else execute(it, text); return@launch }
             // "Show me how…": point at the buttons instead of pressing them.
@@ -908,12 +912,17 @@ class AssistantController(private val context: Context, val settings: Settings) 
     }
 
     private suspend fun execute(cmd: Command, text: String) {
+        // Something else is being done now, so "that's wrong" no longer means the last live answer.
+        lastLive = null
         if (cmd is Command.Search && !cmd.inBrowser) { readWeb(text, cmd.query); return }
         if (cmd is Command.News) { readNews(text, cmd.topic); return }
         if (cmd is Command.Summarize && !Regex("^(?:message|sms|text)", RegexOption.IGNORE_CASE).containsMatchIn(cmd.what)) { summarizeScreen(text); return }
         haptics.lightTap()
         if (actions.isSlow(cmd)) transition(AssistantState.EXECUTING, cmd.describe(), text)
-        when (val result = actions.runSuspend(cmd)) {
+        val result = actions.runSuspend(cmd)
+        AppLog.d("result", cmd.javaClass.simpleName + " -> " + com.demon.nothingassistant.agent.Privacy.mask(
+            when (result) { is ActionResult.Success -> "done: ${result.message}"; is ActionResult.Failure -> "failed: ${result.message}"; is ActionResult.Confirm -> "asking: ${result.title}" }).take(160))
+        when (result) {
             is ActionResult.Success -> {
                 // A job waiting for the user (a question, a password, a pause) isn't finished, so nothing is learned from it yet.
                 val teaching = cmd is Command.Task && cmd.goal.startsWith(com.demon.nothingassistant.agent.ScreenAgent.GUIDE)
@@ -1031,6 +1040,15 @@ class AssistantController(private val context: Context, val settings: Settings) 
         if (Regex("^what (?:did i|was i) (?:just )?(?:ask|say|asking)(?: you)?(?: before)?$", RegexOption.IGNORE_CASE).matches(t)) {
             history.lastChatQuestion()?.let { respond(text, "You asked: $it"); return }
         }
+        // "Maine abhi kya kaha tha", "usse pahle": what was said, asked in Hindi.
+        val saidHindi = Regex("^(?:(?:maine|मैंने) )?(?:(?:abhi|अभी)[- ]?){0,2}(?:kya|क्या) (?:kaha|bola|pucha|कहा|बोला|पूछा) (?:tha|था)$", RegexOption.IGNORE_CASE).matches(t)
+        val beforeThat = Regex("^(?:(?:aur )?(?:us ?se|उससे) (?:pahle|pehle|पहले)|(?:and )?before that)$", RegexOption.IGNORE_CASE).matches(t)
+        if (saidHindi || beforeThat) {
+            val mine = history.recent(30).filter { it.role == "user" }.map { it.text }
+            val found = mine.getOrNull(mine.size - if (beforeThat) 2 else 1)
+            respond(text, if (found != null) "You said: $found" else "I don't have anything from before that.")
+            return
+        }
         if (com.demon.nothingassistant.action.WebInfo.isMore(t)) {
             com.demon.nothingassistant.action.WebInfo.more()?.let { remember(text, it); respond(text, it); return }
         }
@@ -1057,8 +1075,11 @@ class AssistantController(private val context: Context, val settings: Settings) 
                 }
             }
         }
+        lastLive = null
         val casual = com.demon.nothingassistant.ai.Banter.isCasual(text)
         var kbRef: String? = null
+        // Scores, prices, headlines, "latest …": a model's memory is out of date, so these are answered only from what is fetched now.
+        val fresh = !casual && Habits.needsFresh(Habits.plain(text))
         if (!brain.configured() || casual) {
             val acted = com.demon.nothingassistant.action.Blackboard.status("what did you just do") != null
             com.demon.nothingassistant.ai.Banter.reply(text, history.lastReply(), history.lastChatQuestion(), acted)?.let {
@@ -1066,7 +1087,7 @@ class AssistantController(private val context: Context, val settings: Settings) 
             }
         }
         // Offline question-and-answer knowledge: instant, no network, and only when the match is solid.
-        if (!casual) {
+        if (!casual && !fresh) {
             val kb = withContext(Dispatchers.Default) { runCatching { com.demon.nothingassistant.ai.OfflineQa.answer(text) }.getOrNull() }
             if (kb != null && !brain.configured()) { remember(text, kb); respond(text, kb); return }
             kbRef = kb
@@ -1075,16 +1096,23 @@ class AssistantController(private val context: Context, val settings: Settings) 
             transition(AssistantState.THINKING, "Thinking…", text)
             // Fresh facts from the web, boiled down to a few sentences, so the AI answers from them instead of guessing.
             val factual = question || Regex("^(?:who|what|when|where|which|how (?:many|much|old|far|tall|long)|is|are|does|did|was|were)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
-            val ref = if (kbRef != null) kbRef else if (factual && t.split(Regex("\\s+")).size >= 3)
+            val ref = if (fresh) fetchedNow(text) else if (kbRef != null) kbRef else if (factual && t.split(Regex("\\s+")).size >= 3)
                 runCatching { kotlinx.coroutines.withTimeoutOrNull(2500) { com.demon.nothingassistant.action.WebInfo.answer(text, history.lastChatQuestion()) } }.getOrNull() else null
+            if (fresh && ref == null) {
+                val none = "I couldn't get up-to-date information for that just now, so I won't guess. Try again in a moment."
+                remember(text, none); respond(text, none)
+                return
+            }
             val chatty = "You are a warm, friendly voice assistant on the user's phone. Reply like a person in one or two short sentences, match the user's tone and language, no markdown, no lectures. For casual talk just chat naturally."
-            val sys = if (casual) chatty else if (ref != null) "You are a voice assistant. Answer in at most two short sentences, no markdown. Use this web summary if it helps and say nothing about it being a summary: $ref" else null
+            val sys = if (casual) chatty else if (fresh) "You are a voice assistant. Answer in at most two short sentences, no markdown, using only this text fetched from the web just now. If the answer is not in it, say you couldn't find it. Never fill gaps from memory: $ref" else if (ref != null) "You are a voice assistant. Answer in at most two short sentences, no markdown. Use this web summary if it helps and say nothing about it being a summary: $ref" else null
             val reply = brain.ask(com.demon.nothingassistant.ai.Summarizer.compactHistory(history.recent()), text, sys).getOrNull()
             if (reply != null) {
                 remember(text, reply)
                 respond(text, reply)
                 return
             }
+            // The model didn't answer: what was fetched is still true.
+            if (fresh && ref != null) { val found = ref.take(400); remember(text, found); respond(text, found); return }
         }
         // AI chat is off: look it up on the web instead (quick, no key needed).
         if (casual) {
@@ -1102,6 +1130,163 @@ class AssistantController(private val context: Context, val settings: Settings) 
         }
         // No answer I can give: decline gently and invite something else.
         respond(text, SmallTalk.fallback(question))
+    }
+
+    // ---- How the person wants things looked up ----
+
+    /** The last question about something that changes by the hour, and how it was looked up: corrections belong to it. */
+    private class Live(val topic: String, val question: String, val way: Habits.Way, val at: Long)
+    @Volatile private var lastLive: Live? = null
+
+    private val habits by lazy { context.getSharedPreferences("habits", Context.MODE_PRIVATE) }
+
+    private fun wayFor(topic: String): Habits.Way = Habits.Way.of(habits.getString(topic, null)) ?: Habits.Way(Habits.Kind.SERVICE)
+
+    private fun means(topic: String, way: Habits.Way) = when (way.kind) {
+        Habits.Kind.APP -> "open your ${(way.app ?: topic).replaceFirstChar { it.uppercase() }} app and read it from there"
+        Habits.Kind.WEB -> "search the web"
+        Habits.Kind.SERVICE -> if (topic == "weather") "use the weather service" else "look it up the usual way"
+    }
+
+    /** Handles rules, corrections and live questions. False when [text] is none of these. */
+    private suspend fun habitReply(text: String): Boolean {
+        val p = Habits.plain(text)
+        if (Habits.attention(p)) { askUser("I'm listening.", text); return true }
+        val last = lastLive?.takeIf { SystemClock.uptimeMillis() - it.at < 5 * 60_000L }
+
+        Habits.teach(p, last?.way?.app)?.let { rule ->
+            habits.edit().putString(rule.topic, rule.way.code()).apply()
+            AppLog.d("habit", "${rule.topic} -> ${rule.way.code()}")
+            val ack = "Got it. For ${rule.topic} I'll ${means(rule.topic, rule.way)} from now on."
+            val asked = last?.takeIf { it.topic == rule.topic }?.question
+            val wantsNow = rule.topic == "weather" && Regex("\\b(?:kya|now)\\b").containsMatchIn(p)
+            if (asked != null || wantsNow) answerLive(rule.topic, asked ?: "weather", rule.way, text, ack)
+            else { remember(text, ack); respond(text, ack) }
+            return true
+        }
+
+        // A message or a reminder that happens to mention the weather is still a message or a reminder.
+        if (Regex("\\b(?:send|message|text|email|share|remind|reminder|alarm|call|note)\\b").containsMatchIn(p)) return false
+        val parsed = IntentEngine.parse(text)
+        val topic = Habits.topic(p)
+
+        val how = Habits.how(p)
+        if (how != null && (topic == "weather" || (last != null && Habits.bare(p)))) {
+            val about = topic ?: last?.topic ?: return false
+            val question = last?.question?.takeIf { topic == null || Habits.bare(p) } ?: if (Habits.bare(p)) "weather" else text
+            var lead = ""
+            // A one-off web search is not a standing choice; an app or the service named for the weather is.
+            if (about == "weather" && how.kind != Habits.Kind.WEB && wayFor(about) != how) {
+                habits.edit().putString(about, how.code()).apply()
+                AppLog.d("habit", "$about -> ${how.code()}")
+                lead = "I'll do it this way from now on."
+            }
+            answerLive(about, question, how, text, lead)
+            return true
+        }
+
+        if (Habits.again(p) || Habits.complaint(p)) {
+            if (last == null) {
+                if (!Habits.complaint(p)) return false
+                val sorry = "Sorry about that. Tell me again what you want, in a few words."
+                remember(text, sorry); respond(text, sorry)
+                return true
+            }
+            val saved = wayFor(last.topic)
+            val next = if (Habits.again(p) && saved != last.way) saved else Habits.next(last.topic, last.way)
+            answerLive(last.topic, last.question, next, text, "Sorry. Trying another way.")
+            return true
+        }
+
+        val weatherAsked = parsed is Command.Weather || ((parsed is Command.Unknown || parsed is Command.Question) && topic == "weather" && Habits.asksWeather(p))
+        if (weatherAsked) {
+            // A town named out loud is looked up; the phone's weather app is about here.
+            val elsewhere = (parsed as? Command.Weather)?.place != null
+            answerLive("weather", text, if (elsewhere) Habits.Way(Habits.Kind.SERVICE) else wayFor("weather"), text)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun answerLive(topic: String, question: String, way: Habits.Way, said: String, lead: String = "") {
+        lastLive = Live(topic, question, way, SystemClock.uptimeMillis())
+        val before = if (lead.isEmpty()) "" else "$lead "
+        val plain = Habits.plain(question)
+        val asked = IntentEngine.parse(question) as? Command.Weather
+        val tomorrow = asked?.tomorrow ?: Regex("\\btomorrow\\b").containsMatchIn(plain)
+        val place = asked?.place
+        if (way.kind == Habits.Kind.APP && place == null && !tomorrow) { readFromApp(topic, way.app ?: topic, question, said, before); return }
+        if (way.kind == Habits.Kind.WEB || topic != "weather") {
+            val words = if (topic != "weather") plain
+            else {
+                val town = place ?: withContext(Dispatchers.IO) { com.demon.nothingassistant.action.Whereabouts.here(context) }?.name.orEmpty()
+                "weather ${if (tomorrow) "tomorrow" else "today"} $town".trim()
+            }
+            readWeb(said, words)
+            return
+        }
+        val why = if (way.kind == Habits.Kind.APP && tomorrow) "The app's first page only shows today, so this is from the weather service. " else ""
+        weatherFromService(place, tomorrow, said, before + why)
+    }
+
+    private suspend fun weatherFromService(place: String?, tomorrow: Boolean, said: String, before: String) {
+        haptics.lightTap()
+        transition(AssistantState.EXECUTING, "Checking the weather…", said)
+        when (val r = actions.runSuspend(Command.Weather(place, tomorrow))) {
+            is ActionResult.Success -> { val out = before + r.message; remember(said, out); respond(said, out) }
+            is ActionResult.Failure -> fail(before + r.message, said, session = true)
+            else -> Unit
+        }
+    }
+
+    /** Opens the app, reads what it shows, brings this window back and says it. */
+    private suspend fun readFromApp(topic: String, name: String, question: String, said: String, before: String) {
+        haptics.lightTap()
+        val label = name.replaceFirstChar { it.uppercase() }
+        // EXECUTING, so hiding the window below is not taken for the person leaving.
+        transition(AssistantState.EXECUTING, "Checking your $label app…", said)
+        val wasOpen = com.demon.nothingassistant.PanelActivity.hide()
+        com.demon.nothingassistant.service.WindowAnchor.hold(context, 40_000L)
+        if (wasOpen) delay(300)
+        val ready: (List<String>) -> Boolean =
+            if (topic == "weather") { lines -> com.demon.nothingassistant.action.WeatherScreen.say(lines) != null } else { lines -> lines.size >= 6 }
+        val seen = actions.readApp(name, ready)
+        if (seen == null) {
+            if (wasOpen) com.demon.nothingassistant.PanelActivity.show(context)
+            val missing = "${before}I couldn't find a $label app on this phone."
+            if (topic == "weather") weatherFromService(null, false, said, "$missing This is from the weather service instead.")
+            else fail(missing, said, session = true)
+            return
+        }
+        var answer = if (topic == "weather") com.demon.nothingassistant.action.WeatherScreen.say(seen.lines) else null
+        if (answer == null && seen.lines.isNotEmpty() && brain.configured()) {
+            val sys = "These are the words on the screen of the user's ${seen.label} app, top to bottom. Answer their question in one or two short sentences, " +
+                "using only these words, no markdown. If the answer is not there, say so: " + com.demon.nothingassistant.agent.Privacy.mask(seen.lines.joinToString(" | ")).take(1500)
+            answer = brain.ask(emptyList(), question, sys, fast = true).getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        if (answer == null && seen.lines.isNotEmpty() && topic != "weather") answer = "Your ${seen.label} app shows: " + seen.lines.take(8).joinToString(". ")
+        // Back on top, so the answer can be seen and talked back to.
+        com.demon.nothingassistant.PanelActivity.show(context)
+        var waited = 0
+        while (!com.demon.nothingassistant.PanelActivity.visible && waited < 2200) { delay(40); waited += 40 }
+        if (answer != null) {
+            val out = before + answer
+            remember(said, out); respond(said, out)
+            return
+        }
+        val stuck = before + if (com.demon.nothingassistant.access.NothingAccess.instance == null)
+            "I opened your $label app, but I need phone control (Accessibility) switched on to read it."
+        else "I opened your $label app but couldn't read it."
+        if (topic == "weather") weatherFromService(null, false, said, "$stuck This is from the weather service.")
+        else fail(stuck, said, session = true)
+    }
+
+    /** Text fetched from the web just now about [text], for questions a model's memory can't answer. */
+    private suspend fun fetchedNow(text: String): String? {
+        val web = com.demon.nothingassistant.action.WebInfo
+        runCatching { kotlinx.coroutines.withTimeoutOrNull(6_000L) { web.answer(text, history.lastChatQuestion()) } }.getOrNull()?.let { return it }
+        val r = runCatching { kotlinx.coroutines.withTimeoutOrNull(9_000L) { web.research(text) } }.getOrNull() ?: return null
+        return r.offline.ifBlank { r.corpus }.take(2500).takeIf { it.isNotBlank() }
     }
 
     private fun remember(user: String, reply: String) {

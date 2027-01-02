@@ -286,6 +286,24 @@ class NothingAccess : AccessibilityService() {
         return seen.toList()
     }
 
+    /**
+     * What [pkg] is showing, top to bottom. Descriptions count too: weather apps often draw their numbers and only describe them.
+     */
+    fun wordsIn(pkg: String, limit: Int = 120): List<String> {
+        val found = ArrayList<Pair<android.graphics.Rect, String>>()
+        for (r in roots()) {
+            if (r.packageName?.toString() != pkg) continue
+            walk(r) { n ->
+                if (n.isVisibleToUser) {
+                    val t = (n.text ?: n.contentDescription)?.toString()?.trim()
+                    if (!t.isNullOrEmpty() && t.length < 160) found.add(android.graphics.Rect().also { n.getBoundsInScreen(it) } to t)
+                }
+                found.size >= limit
+            }
+        }
+        return found.sortedWith(compareBy({ it.first.top }, { it.first.left })).map { it.second }.distinct()
+    }
+
     // ---- Acting ----
 
     /** Clicks the node, or the nearest clickable parent. Falls back to a tap gesture if nothing is clickable. */

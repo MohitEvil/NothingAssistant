@@ -61,7 +61,8 @@ object Ask {
      */
     fun distrust(text: String, grammar: Command): Boolean {
         if (readsOnly(grammar)) return false
-        if (grammar is Command.Chain) return false
+        // "Do it again" is an order, short as it is.
+        if (grammar is Command.Chain || grammar is Command.UiRepeat) return false
         val l = clean(text)
         // "where is developer options": a request to be taken there, handled by the settings map and the grammar.
         if (Regex("^(?:where(?:'s| is| are)|how do i (?:get to|find|open|reach))\\b", I).containsMatchIn(l)) return false

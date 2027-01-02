@@ -31,7 +31,11 @@ object Skills {
         }
         // Clean out shortcuts saved by an older build that don't match what the sentence says ("screen time out" -> timer).
         val before = list.size
-        list.removeAll { s -> runCatching { Tools.toPlan(JSONArray(s.calls))?.let { !PlanGuard.ok(s.pattern, it) || lostSteps(s.pattern, it) } ?: false }.getOrDefault(false) }
+        list.removeAll { s ->
+            // (Saved wording loses Hindi vowel signs, so only plain Latin sentences are judged by their words.)
+            (s.pattern.all { it.code < 128 } && !com.demon.nothingassistant.intent.Habits.looksLikeOrder(s.pattern)) ||
+                runCatching { Tools.toPlan(JSONArray(s.calls))?.let { !PlanGuard.ok(s.pattern, it) || lostSteps(s.pattern, it) } ?: false }.getOrDefault(false)
+        }
         if (list.size != before) { AppLog.d("skills", "removed ${before - list.size} saved shortcut(s) that didn't match their sentence"); save() }
     }
 
@@ -77,6 +81,9 @@ object Skills {
         val n = norm(text)
         if (n.length < 6) return
         if ((banned[n] ?: 0L) > System.currentTimeMillis()) return
+        // Only orders are worth replaying: not talk, not a mishearing, not a question whose answer changes by the hour.
+        val habits = com.demon.nothingassistant.intent.Habits
+        if (!habits.looksLikeOrder(text) || habits.topic(habits.plain(text)) != null) return
         // Only plans backed by what was said are worth keeping.
         if (runCatching { Tools.toPlan(calls)?.let { !PlanGuard.ok(text, it) || lostSteps(text, it) } ?: false }.getOrDefault(false)) return
         lastPat = n; lastAt = System.currentTimeMillis()

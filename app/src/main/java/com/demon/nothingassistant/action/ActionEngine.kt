@@ -177,7 +177,7 @@ class ActionEngine(context: Context) {
         is Command.SetDefaultAssistant -> ui.setDefaultAssistant(cmd.name)
         Command.UiRepeat -> lastScreen?.let { runSuspendInner(it) } ?: ActionResult.Failure("I don't have anything to repeat yet.")
         is Command.UiX -> (cmd as? Command.UiSwitch)?.let { appByVerb(it) } ?: smart.run(cmd)
-        is Command.Weather -> Weather.now(cmd.place, cmd.tomorrow)
+        is Command.Weather -> Weather.now(app, cmd.place, cmd.tomorrow)
         is Command.Nav -> nav.run(cmd)
         is Command.Priv -> priv.run(cmd)
         is Command.Task -> agent.run(cmd.goal)
@@ -307,7 +307,7 @@ class ActionEngine(context: Context) {
         val on = c.on ?: return null
         if (!c.appVerb || c.label.isBlank()) return null
         val a = apps.find(c.label, wantDisabled = on, exactOnly = true)
-        if (a == null) { AppLog.d("app", "no app called '${c.label}'"); return null }
+        if (a == null) { AppLog.d("app", "no app called '${c.label}' among ${appIndex().size} launcher apps"); return null }
         // A switch on the same row as that name is what the user is looking at (a page of per-app switches).
         // Anything else that happens to say the name, or a switch elsewhere on the screen, is not.
         val svc = NothingAccess.instance
@@ -534,6 +534,26 @@ class ActionEngine(context: Context) {
             if (sim > closeScore) { close = e; closeScore = sim }
         }
         return if (close != null && closeScore >= 0.68) AppHit(close.pkg, close.label, false, close.cls) else null
+    }
+
+    class AppText(val label: String, val lines: List<String>)
+
+    /** Opens the app called [name] and gives back what it shows once [ready] is satisfied. Null when there is no such app. */
+    suspend fun readApp(name: String, ready: (List<String>) -> Boolean): AppText? {
+        val hit = findApp(name) ?: (if (refreshIndexIfStale()) findApp(name) else null) ?: return null
+        if (!launch(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(hit.pkg, hit.cls))) return null
+        val svc = NothingAccess.instance ?: return AppText(hit.label, emptyList())
+        var lines = emptyList<String>()
+        for (i in 0 until 16) {
+            delay(300)
+            lines = svc.wordsIn(hit.pkg)
+            if (ready(lines)) {
+                // What shows first can be the saved reading: give the app a moment to bring in the new one.
+                delay(1_200)
+                return AppText(hit.label, svc.wordsIn(hit.pkg).ifEmpty { lines })
+            }
+        }
+        return AppText(hit.label, lines)
     }
 
     private fun appAction(c: Command.AppAction): ActionResult {

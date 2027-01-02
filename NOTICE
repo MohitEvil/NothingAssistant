@@ -9,6 +9,8 @@ Third-party software and data used by this project, with their licences.
 - OkHttp: Apache License 2.0, Copyright Square, Inc.
 - Offline question-and-answer data (app/src/main/assets/offline_qa.json.gz): Apache License 2.0, derived from the PyBot data set.
 - NType fonts belong to Nothing Technology and are used under their terms.
+- Weather data and place search by Open-Meteo.com, under CC BY 4.0 (free for non-commercial use). Backup weather data from wttr.in.
 
 Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
 ISC licence: https://opensource.org/licenses/ISC
+CC BY 4.0: https://creativecommons.org/licenses/by/4.0/

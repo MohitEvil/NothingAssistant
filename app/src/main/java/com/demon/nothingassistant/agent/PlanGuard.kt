@@ -14,6 +14,8 @@ object PlanGuard {
 
     fun ok(text: String, plan: Command): Boolean {
         val t = text.lowercase()
+        // A few words with nothing to do in them are talk or a mishearing, not an order.
+        if (t.trim().split(Regex("\\s+")).size <= 4 && !com.demon.nothingassistant.intent.Habits.looksLikeOrder(t)) return false
         for (c in flat(plan)) {
             val good = when (c) {
                 is Command.InstallApp -> has(t, "\\b(install|download|get|add|setup|set up)\\b")
@@ -31,6 +33,8 @@ object PlanGuard {
                 is Command.ScreenTimeout -> has(t, "\\b(screen|display|time ?out|sleep|off|lock|awake|backlight)\\b")
                 is Command.Dnd -> has(t, "\\b(dnd|disturb|silent|quiet|focus|mute)\\b")
                 is Command.Rotation -> has(t, "\\b(rotat|auto.?rotate|portrait|landscape|orientation)")
+                // "Listen to me" is not a request for music.
+                is Command.PlayIn -> has(t, "\\b(play|put on|stream|watch|chalao|bajao|sunao|song|songs|music|gaana|video)\\b|\\blisten to (?!me\\b)")
                 is Command.DeleteScreenshot -> has(t, "\\b(delete|remove|erase|trash)\\b")
                 is Command.AppAction -> has(t, "\\b(uninstall|remove|force|stop|clear|cache|info|details|kill|enable|disable|freeze|unfreeze|activate|deactivate|turn on|switch on)\\b")
                 else -> true
